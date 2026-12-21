@@ -161,8 +161,8 @@ All integrations spin up only when called (**0% background RAM/CPU**). All reads
 
 ---
 
-## 8. Safety, Permissions & Free Signing
+## 8. Safety & Permissions
 
 - **Security Modes (Per Project):** `Ask me every time` (default safest), `Allowlist Only`, or `Run automatically` (still blocks catastrophic `rm -rf /`, `mkfs`, `dd` patterns).
 - **Atomic Restore & Git Checkpoints:** Every file overwrite/delete writes an undo snapshot before touching disk; optional per-turn Git commits stage only the files changed in that AI turn.
-- **Permissions:** Grant Calendar, Reminders, Contacts, and Automation (`Mail`, `Messages`, `Terminal`) once when prompted. To keep macOS permissions across rebuilds without a $99 Apple Developer account, create a local self-signed Code Signing certificate in Keychain Access and build with `CODESIGN_IDENTITY="YourCertName" ./install`.
+- **Permissions:** Grant Calendar, Reminders, Contacts, and Automation (`Mail`, `Messages`, `Terminal`) once when prompted.
