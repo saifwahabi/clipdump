@@ -1,0 +1,168 @@
+# Clip Dump — Complete User Guide, Commands & Color System
+
+> **Clip Dump** (created by **Saif Wahabi**) turns your macOS clipboard into a transparent, zero-idle bridge between **any AI** and your Mac.
+
+---
+
+## 1. How the Clipboard Control Loop Works
+
+1. **Teach the AI once:** Open **Skills** or **About** and click **Copy Master Prompt** (or paste `docs/master-prompt.md` into your AI's System Instructions).
+2. **Share context (`⌘⇧D` / `⌘⇧S` / `⌘⇧P`):** Pick project files, PDFs, images (with Vision OCR), skills, or plans and copy them into your clipboard, then paste into your AI chat.
+3. **Copy the AI's reply:** Whenever the AI outputs root-level `## @@<action>` frames, Clip Dump automatically detects them on your clipboard:
+   - **Read / search / calendar-free / mail-read** commands run on a background queue and merge their outputs into a single **`# CONTEXT BUNDLE`** back on your clipboard—just press `⌘V` into the AI chat.
+   - **File edits (`@@replace`, `@@full`, `@@insert`)** save an atomic undo snapshot first, update the file cleanly, and optionally create an atomic Git turn checkpoint.
+   - **Commands, external sends, links & deletes** open a bounded, scrollable confirmation preview so nothing risky executes without your approval.
+
+### Global Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| **`⌘⇧D`** | Open File, Folder, `#tag`, PDF & Image OCR Picker (`dump-src`) |
+| **`⌘⇧S`** | Open Skills Picker / Copy Master Prompt |
+| **`⌘⇧P`** | Open Project Plans Picker |
+| **`⌘O`** | Open Clip Dump Main Window |
+| **`⌘,`** | Open Settings |
+
+---
+
+## 2. All AI Colors, Sounds & Dome Bot Expressions Explained
+
+Both the **Menu Bar Tray Icon**, the **Sidebar Gem & Status Dot**, and the **Dashboard Dome Bot (`AIDomeBotView`)** use GPU-composited colors so you always know what Clip Dump is doing at a glance:
+
+| State Color | Status Name | Meaning | Chime | Dome Bot Expression |
+| :--- | :--- | :--- | :--- | :--- |
+| **Electric Blue** | `Watching` | Active and listening to your clipboard (default idle state). | Silent | Tall pill eyes smoothly tracking your cursor. |
+| **Greenish-Blue Blink** | `Running / Thinking` | Processing in the background (reads, greps, replacements, shell scripts, Calendar, Mail, Reminders). Wait for the pulse to finish! | `Tink` | Focused pulsing pill eyes scanning while `Dashboard` shows the exact running command. |
+| **Radiant Purple** | `Copied` | A `# CONTEXT BUNDLE`, file dump, skill, or error diagnostic is in your clipboard ready to `⌘V` into AI. | `Pop` | Quick blink + subtle bounce. |
+| **Emerald Green** | `Written / Success` | Files, plans, Git checkpoints, Calendar/Reminder edits, or timers succeeded cleanly. | `Glass` | Happy smiling arch eyes + bounce. |
+| **Ruby Red** | `Error / Blocked` | An action failed or was cancelled/blocked. Failure diagnostics (`# CLIPDUMP ACTION ERRORS`) are auto-copied for instant AI self-repair. | `Basso` | Slanted angry brow eyes + horizontal shake. |
+| **Amber Yellow** | `Ignored` | Regular human copy (no `## @@` frames) or from a disabled app in **Trusted Apps**. | Silent | Flat half-lidded deadpan eyes. |
+| **Silver-White** | `Paused` | Clipboard monitoring is paused (`Watch Clipboard` toggled off). | Silent | White dome with calm dark eyes. |
+
+*Tip:* In **Settings → Clipboard & Safety → Action State Color**, you can customize the accent preset (`Luminous Cyan-Teal`, `Electric Gemini Blue`, `Radiant Purple`, `Emerald Green`, `Amber Gold`, `Coral Pink`).
+
+---
+
+## 3. Code, Files & Documentation Commands
+
+Multiple read commands in a single AI reply merge automatically into one `# CONTEXT BUNDLE`.
+
+### Read & Search
+- `## @@filetree[: <dir> depth=<N>]` *(FR: `@@arborescence`)* — Pruned directory tree (skips `node_modules`/`.git`, keeps `.obsidian`).
+- `## @@read: <target>` *(FR: `@@lire`)* — Reads any of:
+  - `<path>` — Full file contents
+  - `<path>::outline` — Function/class/struct signatures with line numbers (`L<n>:`)
+  - `<path>::<SymbolName>` — Extracts a single function/class/struct/method (supports `Outer.inner`)
+  - `<path>:L<start>-L<end>` — Exact line range (e.g. `src/app.ts:L10-L80`)
+  - `<dir>/` or `#tag` — Multiple files or tagged docs
+  - `<file.pdf>:L1-L5` — PDF page text (with Vision OCR fallback on scanned PDFs)
+  - `<image.png>::ocr` — Extracts text from images via macOS Vision OCR (or copies photo directly without `::ocr`)
+- `## @@grep: <pattern> [in <dir_or_glob>]` *(FR: `@@chercher`)* — Case-insensitive regex search (with literal fallback) returning `+/-2` context lines.
+
+### Create, Edit, Move, Delete & Restore
+- `## @@full: <relative_path>` *(FR: `@@créer`)* — Create or overwrite a file with the frame body.
+- `## @@replace: <relative_path>` *(FR: `@@remplacer`)* — Patch an existing file using one or more `change this :` / `to this :` fenced blocks (4-tier matching: exact → trimmed → token-collapsed → blank-line-tolerant, plus automatic indent delta preservation). Wrap edits to Markdown files in 4+ backticks (```` ```` ````).
+- `## @@insert: <relative_path> after <unique_line>` *(or `before`; FR: `@@insérer`)* — Insert lines relative to a unique anchor line.
+- `## @@move: <old_path> -> <new_path>` *(FR: `@@déplacer`)* — Move/rename (`git mv` when tracked).
+- `## @@delete: <relative_path>` *(FR: `@@supprimer`)* — Safely moves file to macOS Trash (saves undo snapshot first).
+- `## @@restore[: latest|<filename>]` *(FR: `@@restaurer`)* — Rolls back the last mutated batch or a specific file from atomic undo snapshots.
+- `## @@docs: <subpath_under_docs>` *(FR: `@@notes`)* — Saves Markdown notes inside your project's configured docs folder (use `dump/YYYY-MM-DD_topic` for working notes).
+
+---
+
+## 4. Shell Commands, Terminal & Git
+
+- `## @@command: <cmd> [#copy]` *(aliases: `cmd`, `run`, `sh`, `@@commande`)* — Runs headlessly via `/bin/zsh -lc`, gated by your Workspace Security Policy (`Ask me every time` / `Allowlist` / `Auto`) with a bounded scrollable approval modal. Add `#copy` to copy stdout/stderr back to clipboard.
+- `## @@terminal: <cmd>` *(alias: `@@term`)* — Opens visibly in your configured terminal app (`Terminal.app`, `Ghostty`, `iTerm2`, or `Warp`).
+- `## @@git: <subcommand>` — Supports `status`, `diff`, `log`, `branch <name>`, `add <paths>`, `commit -m "<msg>"`, and `checkpoint "<msg>"` (`git add -A && git commit`).
+
+---
+
+## 5. Interactive Project Plans & Rich UI Blocks
+
+Plans are stored as real `.md` files (default App Support or custom folder per project in **Settings**) and render natively on the **Dashboard**.
+
+- `## @@ai: <Name>` — Attributes plan edits to an AI name.
+- `## @@plan: <Title> [#append]` — Create/overwrite a plan (or `#append`).
+- `## @@plan-replace: <Title>` — Patch a plan via `change this :` / `to this :`.
+- `## @@plan-insert: <Title> after <anchor>` — Insert content relative to an anchor.
+- `## @@plan-tree` · `## @@plan-read[: <Title|all>]` · `## @@plan-search: <query>` · `## @@plan-move: <old> -> <new>` · `## @@plan-delete: <Title>`.
+
+### Rich UI Elements Supported Inside Plans
+- `- [ ]` / `- [x]` interactive checkboxes (clicking toggles the `.md` file + updates the plan progress bar).
+- ```` ```chart ```` JSON charts (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`) that reflow automatically with window width.
+- ```` ```mermaid ```` diagrams (`flowchart`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`) with **Fit / 100%** toggle.
+- **Runnable Script Cards (`▶ Run` + Terminal button):** ```` ```zsh ````, ```` ```bash ````, ```` ```sh ````, ```` ```python ````, ```` ```node ````, ```` ```swift ````, ```` ```ruby ```` render a Play button gated by Security Policy with an inline collapsible output console.
+- **Action Button Strips:** ```` ```actions ```` blocks with lines like `Run Tests | cmd: swift test`, `Open Terminal | term: ls`, `Open Site | url: https://...`, `Copy Tag | copy: ## @@resume`.
+- **Collapsible Sections & Dividers:** `<details><summary>Title</summary>...</details>` and `---`.
+
+---
+
+## 6. Skills Library
+
+Reusable prompt files stored in `~/Library/Application Support/ClipDump/skills/` and toggleable per folder or skill:
+- `## @@skill-tree[: <folder|active>]` — List folders, active status, and summaries.
+- `## @@skill-read: <folder>/<file>.md` *(or `folder/`, `#tag`, `active`)* — Load skill prompt(s) into clipboard.
+- `## @@skill-search: <pattern>` — Search across skills.
+- `## @@skill-create: <folder>/<file>.md [#inactive]` — Create/update a skill (supports YAML frontmatter `name`, `description`, `language`, `tags`).
+- `## @@skill-edit: <path>` · `## @@skill-insert: <path> after <anchor>` · `## @@skill-move: <old> -> <new>` · `## @@skill-delete: <path>` · `## @@skill-enable: <target>` · `## @@skill-disable: <target>`.
+
+---
+
+## 7. Zero-Idle Native macOS Life Suite
+
+All integrations spin up only when called (**0% background RAM/CPU**). All reads merge into `# CONTEXT BUNDLE`; external sends and deletes always require explicit scrollable confirmation.
+
+### Calendar (`EventKit` — Synced Google & iCloud Calendars)
+- `## @@calendar-list` — List available calendars.
+- `## @@calendar-read[: today|tomorrow|7d|30d|YYYY-MM-DD|YYYY-MM-DD..YYYY-MM-DD]` — Read events.
+- `## @@calendar-find: <query> [| <range>]` — Search title, location, and notes.
+- `## @@calendar-free[: today|tomorrow|7d|YYYY-MM-DD] [| <min_min>] [| <HH:mm-HH:mm>]` — Exact Swift interval-merging gap finder (e.g., `## @@calendar-free: tomorrow | 30 | 07:00-22:00`).
+- `## @@calendar-add: <Title> | <YYYY-MM-DD HH:mm> [| <duration_min>] [| <calendar>] [| <location>]` — Body = notes (default `60` min).
+- `## @@calendar-edit: <query> [| <scope>]` — Body `key: value` lines (`title:`, `start:`, `end:`, `duration:`, `calendar:`, `location:`, `notes:`).
+- `## @@calendar-move: <query> | <new_start> [| <new_duration_min>]` — Reschedule event.
+- `## @@calendar-delete: <query> [| <scope>]` — Delete event (always confirms).
+
+### Reminders (`EventKit`)
+- `## @@reminders-lists` — List all reminder lists.
+- `## @@reminders-read[: all|today|tomorrow|overdue|completed|<list>]` — Read reminders.
+- `## @@reminders-find: <query> [#all]` — Search open (or all with `#all`) reminders.
+- `## @@reminders-add: <Title> [| <due>] [| <list>] [| <low|med|high>]` — Body = notes.
+- `## @@reminders-edit: <query>` — Body `key: value` lines (`title:`, `due:`, `list:`, `priority:`, `notes:`, `done:`).
+- `## @@reminders-move: <query> -> <target_list>` — Move between lists.
+- `## @@reminders-done: <query>` / `## @@reminders-undo: <query>` / `## @@reminders-delete: <query>`.
+
+### Focus / Pomodoro Timers (Clip Dump Built-In)
+- `## @@timer-start: <duration> [| <label>]` — Accepts `25m`, `1h30m`, `90s`, `05:00`, or bare minutes. Fires a native macOS notification with Clip Dump's icon + chime when finished and persists across restarts in `timers.json`. *(Note: macOS Clock.app has no public API or AppleScript dictionary; use `@@shortcut` if you specifically want a Clock.app Shortcut.)*
+- `## @@timer-list` — List active & paused timers with remaining time.
+- `## @@timer-pause: <id_or_label|all>` · `## @@timer-resume: <id_or_label|all>`
+- `## @@timer-edit: <id_or_label> | <+5m|-2m|new_duration> [| <new_label>]`
+- `## @@timer-stop: <id_or_label|all>`
+
+### Mail (`Mail.app`), Contacts (`CNContactStore`) & Messages
+- `## @@mail-read[: <count|unread|flagged>]` · `## @@mail-find: <query> [| <count>]` · `## @@mail-open: <query>`
+- `## @@mail-draft: <to_or_name> | <subject>` *(body below)* — Safe visible draft in Mail.app (auto-resolves names from Contacts).
+- `## @@mail-reply: <subject_or_sender>` *(body below)* — Opens visible reply draft.
+- `## @@mail-send: <to_or_name> | <subject>` *(body below)* — Always shows confirmation preview first.
+- `## @@mail-mark: <query> | read|unread|flag|unflag` · `## @@mail-move: <query> -> <mailbox>` · `## @@mail-delete: <query>`
+- `## @@contacts-find: <name>` — Local Apple Contacts lookup.
+- `## @@messages-draft: <name_or_phone>` *(body below)* — Resolves contact & opens pre-filled `Messages.app` compose window.
+- `## @@messages-send: <name_or_phone>` *(body below)* — Always confirms exact handle & body before sending.
+- `## @@messages-read[: <count|contact>]` / `## @@messages-find: <query> [| <count>]` — Reads `~/Library/Messages/chat.db` *(requires Full Disk Access in macOS Privacy & Security)*.
+
+### Links, Maps, Web Search & Apple Shortcuts
+- `## @@open: <url_or_deeplink> [| <AppName>]` — Safe scheme allowlist + host confirmation on `http(s)://`.
+- `## @@reveal: <relative_path>` — Reveals file/folder in Finder.
+- `## @@app-open: <AppName>` — Launches/focuses any macOS app.
+- `## @@maps: <place> [#apple]` — Opens place in Google Maps (or Apple Maps with `#apple`).
+- `## @@maps-route: <from> -> <to> [| transit|walk|drive] [#apple]` — Opens directions (`transit` default).
+- `## @@web-search: <query> [| <AppName>] [#google|#youtube|#maps|#github|#perplexity]` — Instant browser search.
+- `## @@shortcut: <ShortcutName>` *(optional stdin body)* — Runs macOS Apple Shortcuts after confirmation.
+
+---
+
+## 8. Safety, Permissions & Free Signing
+
+- **Security Modes (Per Project):** `Ask me every time` (default safest), `Allowlist Only`, or `Run automatically` (still blocks catastrophic `rm -rf /`, `mkfs`, `dd` patterns).
+- **Atomic Restore & Git Checkpoints:** Every file overwrite/delete writes an undo snapshot before touching disk; optional per-turn Git commits stage only the files changed in that AI turn.
+- **Permissions:** Grant Calendar, Reminders, Contacts, and Automation (`Mail`, `Messages`, `Terminal`) once when prompted. To keep macOS permissions across rebuilds without a $99 Apple Developer account, create a local self-signed Code Signing certificate in Keychain Access and build with `CODESIGN_IDENTITY="YourCertName" ./install`.
