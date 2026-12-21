@@ -17320,6 +17320,41 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         c0Stack.addArrangedSubview(lr)
         lr.widthAnchor.constraint(equalTo: c0Stack.widthAnchor, constant: -32).isActive = true
 
+        let sepCLI = NSBox(); sepCLI.boxType = .separator; sepCLI.translatesAutoresizingMaskIntoConstraints = false
+        c0Stack.addArrangedSubview(sepCLI)
+        sepCLI.widthAnchor.constraint(equalTo: c0Stack.widthAnchor, constant: -32).isActive = true
+
+        let cliControls = NSStackView()
+        cliControls.orientation = .horizontal
+        cliControls.spacing = 6
+        let existingCLI = CLIShellInstaller.installedCLIPath()
+        let cliBtnTitle = existingCLI == nil
+            ? L10n.t("Install 'clipdump' in PATH", "Installer 'clipdump' dans PATH")
+            : L10n.t("Reinstall 'clipdump'", "Réinstaller 'clipdump'")
+        let cliInstallBtn = makeActionButton(cliBtnTitle, symbol: "terminal", controlSize: .small) { [weak self] in
+            self?.controller?.installCLICommand()
+        }
+        cliControls.addArrangedSubview(cliInstallBtn)
+        if existingCLI != nil {
+            let cliRemoveBtn = makeActionButton(L10n.t("Uninstall", "Désinstaller"), symbol: "trash", controlSize: .small) { [weak self] in
+                self?.controller?.uninstallCLICommand()
+            }
+            cliControls.addArrangedSubview(cliRemoveBtn)
+        }
+        let cliSubtitle = existingCLI.map {
+            L10n.t("Installed at \($0) · Run `clipdump` from any Terminal.", "Installé dans \($0) · Exécutez `clipdump` dans le Terminal.")
+        } ?? L10n.t(
+            "Install the `clipdump` shell command in PATH (just like VS Code).",
+            "Installe la commande Terminal `clipdump` dans votre PATH (comme VS Code)."
+        )
+        let cliRow = makeSettingRow(
+            title: L10n.t("Terminal Command (clipdump)", "Commande Terminal (clipdump)"),
+            subtitle: cliSubtitle,
+            control: cliControls
+        )
+        c0Stack.addArrangedSubview(cliRow)
+        cliRow.widthAnchor.constraint(equalTo: c0Stack.widthAnchor, constant: -32).isActive = true
+
         let card0 = makeGlassCardBox(highlighted: false, innerStack: c0Stack)
         stack.addArrangedSubview(card0)
         card0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
@@ -18054,6 +18089,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Open Clip Dump", action: #selector(openDashboard), keyEquivalent: "o")
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        appMenu.addItem(withTitle: "Install 'clipdump' Command in PATH", action: #selector(installCLICommand), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "Hide Clip Dump", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(NSMenuItem.separator())
@@ -18165,6 +18201,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self?.rebuildMenu()
         }
 
+        _ = CLIShellInstaller.installSilentIfNeeded()
         TimerManager.shared.restoreOnLaunch()
         rebuildMenu()
         setupGlobalShortcut()
@@ -18363,6 +18400,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         processItem.isEnabled = (root != nil)
         menu.addItem(processItem)
 
+        let cliMenuTitle = CLIShellInstaller.installedCLIPath() == nil
+            ? L10n.t("Install 'clipdump' in PATH", "Installer 'clipdump' dans PATH")
+            : L10n.t("Reinstall 'clipdump' in PATH", "Réinstaller 'clipdump' dans PATH")
+        let cliMenuItem = NSMenuItem(title: cliMenuTitle, action: #selector(installCLICommand), keyEquivalent: "")
+        cliMenuItem.target = self
+        menu.addItem(cliMenuItem)
+
         let settingsItem = NSMenuItem(title: L10n.t("Settings…", "Réglages…"), action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -18388,6 +18432,48 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             mainWindowController = MainAppWindowController(controller: self)
         }
         mainWindowController?.show(tab: tab)
+    }
+
+    @objc func installCLICommand() {
+        do {
+            let res = try CLIShellInstaller.install()
+            rebuildMenu()
+            mainWindowController?.invalidateTabs([.settings])
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = L10n.t(
+                "Shell command 'clipdump' installed in PATH",
+                "Commande Terminal 'clipdump' installée dans PATH"
+            )
+            var info = L10n.t(
+                "Installed at:\n\(res.path)\n\nYou can now run `clipdump` from Terminal.",
+                "Installée dans :\n\(res.path)\n\nVous pouvez maintenant lancer `clipdump` depuis le Terminal."
+            )
+            if res.addedToZshrc {
+                info += L10n.t(
+                    "\n\nAdded ~/.local/bin to ~/.zshrc (open a new Terminal tab to use it).",
+                    "\n\n~/.local/bin a été ajouté à ~/.zshrc (ouvrez un nouvel onglet Terminal)."
+                )
+            }
+            alert.informativeText = info
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        } catch {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L10n.t("Failed to install 'clipdump' command", "Échec de l'installation de 'clipdump'")
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
+    }
+
+    @objc func uninstallCLICommand() {
+        _ = CLIShellInstaller.uninstall()
+        rebuildMenu()
+        mainWindowController?.invalidateTabs([.settings])
     }
 
     @objc func selectProjectFromMenu(_ sender: NSMenuItem) {
@@ -18634,6 +18720,105 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 }
 
 // MARK: - 15. CLI & Entry Point
+
+enum CLIShellInstaller {
+    static let cliFileName = "clipdump"
+
+    static var currentAppExecutablePath: String? {
+        let bundlePath = Bundle.main.bundlePath
+        guard bundlePath.hasSuffix(".app") else { return nil }
+        let execPath = Bundle.main.executablePath ?? (bundlePath + "/Contents/MacOS/ClipDump")
+        return FileManager.default.isExecutableFile(atPath: execPath) ? execPath : nil
+    }
+
+    static var isInstalledInApplications: Bool {
+        let bp = Bundle.main.bundlePath
+        return bp.hasPrefix("/Applications/") || bp.hasPrefix(NSHomeDirectory() + "/Applications/")
+    }
+
+    static func installedCLIPath() -> String? {
+        let fm = FileManager.default
+        let candidates = [
+            "/opt/homebrew/bin/\(cliFileName)",
+            "/usr/local/bin/\(cliFileName)",
+            NSHomeDirectory() + "/.local/bin/\(cliFileName)"
+        ]
+        for p in candidates {
+            if fm.fileExists(atPath: p) || (try? fm.destinationOfSymbolicLink(atPath: p)) != nil {
+                return p
+            }
+        }
+        return nil
+    }
+
+    static func pointsToCurrentApp(at cliPath: String) -> Bool {
+        guard let execPath = currentAppExecutablePath else { return false }
+        guard let content = try? String(contentsOfFile: cliPath, encoding: .utf8) else { return false }
+        return content.contains("\"\(execPath)\" --cli")
+    }
+
+    @discardableResult
+    static func installSilentIfNeeded() -> String? {
+        guard isInstalledInApplications, let execPath = currentAppExecutablePath else { return nil }
+        if let existing = installedCLIPath(), pointsToCurrentApp(at: existing) {
+            return existing
+        }
+        return try? install(execPath: execPath).path
+    }
+
+    static func install(execPath: String? = nil) throws -> (path: String, addedToZshrc: Bool) {
+        let fm = FileManager.default
+        let targetExec = execPath ?? currentAppExecutablePath ?? "/Applications/ClipDump.app/Contents/MacOS/ClipDump"
+
+        let targetDir: String
+        if fm.isWritableFile(atPath: "/opt/homebrew/bin") {
+            targetDir = "/opt/homebrew/bin"
+        } else if fm.isWritableFile(atPath: "/usr/local/bin") {
+            targetDir = "/usr/local/bin"
+        } else {
+            let localBin = NSHomeDirectory() + "/.local/bin"
+            try fm.createDirectory(atPath: localBin, withIntermediateDirectories: true)
+            targetDir = localBin
+        }
+
+        let cliPath = (targetDir as NSString).appendingPathComponent(cliFileName)
+        try? fm.removeItem(atPath: cliPath)
+
+        let script = "#!/usr/bin/env bash\nexec \"\(targetExec)\" --cli \"$@\"\n"
+        try script.write(toFile: cliPath, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cliPath)
+
+        var addedToZshrc = false
+        if targetDir == NSHomeDirectory() + "/.local/bin" {
+            let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+            if !envPath.split(separator: ":").contains(Substring(targetDir)) {
+                let zshrc = NSHomeDirectory() + "/.zshrc"
+                let existing = (try? String(contentsOfFile: zshrc, encoding: .utf8)) ?? ""
+                if !existing.contains(".local/bin") {
+                    let line = "\nexport PATH=\"$HOME/.local/bin:$PATH\"\n"
+                    try (existing + line).write(toFile: zshrc, atomically: true, encoding: .utf8)
+                    addedToZshrc = true
+                }
+            }
+        }
+        return (cliPath, addedToZshrc)
+    }
+
+    static func uninstall() -> Bool {
+        let fm = FileManager.default
+        var removed = false
+        for p in [
+            "/opt/homebrew/bin/\(cliFileName)",
+            "/usr/local/bin/\(cliFileName)",
+            NSHomeDirectory() + "/.local/bin/\(cliFileName)"
+        ] where fm.fileExists(atPath: p) || (try? fm.destinationOfSymbolicLink(atPath: p)) != nil {
+            if (try? fm.removeItem(atPath: p)) != nil {
+                removed = true
+            }
+        }
+        return removed
+    }
+}
 
 func runClipDumpMain() {
     let args = CommandLine.arguments

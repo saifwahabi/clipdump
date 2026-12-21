@@ -24,57 +24,6 @@ mkdir -p "$BG_DIR"
 cp -R "$APP_DIR" "$STAGE_DIR/$BUNDLE_NAME"
 ln -s /Applications "$STAGE_DIR/Applications"
 
-cat > "$STAGE_DIR/Install CLI.command" <<'CLI_CMD'
-#!/usr/bin/env bash
-set -euo pipefail
-
-APP_PATH=""
-if [[ -d "/Applications/ClipDump.app" ]]; then
-    APP_PATH="/Applications/ClipDump.app"
-elif [[ -d "$HOME/Applications/ClipDump.app" ]]; then
-    APP_PATH="$HOME/Applications/ClipDump.app"
-else
-    echo "✖ ClipDump.app not found in /Applications or ~/Applications."
-    echo "  Drag ClipDump.app into Applications first, then run Install CLI.command again."
-    read -r -p "Press Enter to close..." _
-    exit 1
-fi
-
-xattr -dr com.apple.quarantine "$APP_PATH" >/dev/null 2>&1 || true
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_PATH" >/dev/null 2>&1 || true
-
-CLI_DIR=""
-if [[ -d "/opt/homebrew/bin" && -w "/opt/homebrew/bin" ]]; then
-    CLI_DIR="/opt/homebrew/bin"
-elif [[ -d "/usr/local/bin" && -w "/usr/local/bin" ]]; then
-    CLI_DIR="/usr/local/bin"
-else
-    CLI_DIR="$HOME/.local/bin"
-    mkdir -p "$CLI_DIR"
-fi
-
-CLI_TARGET="$CLI_DIR/clipdump"
-rm -f "$CLI_TARGET"
-cat > "$CLI_TARGET" <<EOF
-#!/usr/bin/env bash
-exec "$APP_PATH/Contents/MacOS/ClipDump" --cli "\$@"
-EOF
-chmod +x "$CLI_TARGET"
-
-if [[ "$CLI_DIR" == "$HOME/.local/bin" ]] && [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
-    ZSHRC="$HOME/.zshrc"
-    if [[ ! -f "$ZSHRC" ]] || ! grep -q '\.local/bin' "$ZSHRC"; then
-        printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$ZSHRC"
-        echo "▸ Added ~/.local/bin to ~/.zshrc (restart Terminal or run: source ~/.zshrc)"
-    fi
-fi
-
-echo "✅ Installed Terminal command: $CLI_TARGET"
-echo "   Run: clipdump"
-read -r -p "Press Enter to close..." _
-CLI_CMD
-chmod +x "$STAGE_DIR/Install CLI.command"
-
 CACHED_BG="$BUILD_DIR/installer-bg.tiff"
 BG_STAMP="$BUILD_DIR/.bg-stamp"
 DMG_SCRIPT_MTIME="$(stat -f '%m' "${BASH_SOURCE[0]}" 2>/dev/null || echo 0)"
@@ -162,23 +111,11 @@ func renderBackground(scale: Int, outPath: String) throws {
             padPath.lineWidth = 1.0
             padPath.stroke()
         }
-        drawPad(cx: 175, cy: 196)
-        drawPad(cx: 485, cy: 196)
-
-        // Bottom CLI pill slot
-        let cliRect = NSRect(x: 205, y: 26, width: 250, height: 76)
-        let cliPath = NSBezierPath(roundedRect: cliRect, xRadius: 16, yRadius: 16)
-        cg.saveGState()
-        cg.setShadow(offset: CGSize(width: 0, height: -3), blur: 12, color: NSColor.black.withAlphaComponent(0.05).cgColor)
-        NSColor.white.withAlphaComponent(0.76).setFill()
-        cliPath.fill()
-        cg.restoreGState()
-        NSColor.black.withAlphaComponent(0.08).setStroke()
-        cliPath.lineWidth = 1.0
-        cliPath.stroke()
+        drawPad(cx: 175, cy: 178)
+        drawPad(cx: 485, cy: 178)
 
         // Sleek Guided Directional Arrow (App -> Applications)
-        let arrowY: CGFloat = 206
+        let arrowY: CGFloat = 188
         let startX: CGFloat = 278
         let endX: CGFloat = 382
 
@@ -256,15 +193,14 @@ tell application "Finder"
         set current view of container window to icon view
         set toolbar visible of container window to false
         set statusbar visible of container window to false
-        set the bounds of container window to {240, 180, 900, 620}
+        set the bounds of container window to {240, 180, 900, 608}
         set viewOptions to the icon view options of container window
         set arrangement of viewOptions to not arranged
         set icon size of viewOptions to 96
         set text size of viewOptions to 13
         set background picture of viewOptions to file ".background:installer-bg.tiff"
-        set position of item "$BUNDLE_NAME" of container window to {175, 194}
-        set position of item "Applications" of container window to {485, 194}
-        set position of item "Install CLI.command" of container window to {330, 326}
+        set position of item "$BUNDLE_NAME" of container window to {175, 210}
+        set position of item "Applications" of container window to {485, 210}
         close
         open
         update without registering applications

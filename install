@@ -66,9 +66,9 @@ main() {
 
     echo ""
     echo "✅ ClipDump.dmg is ready!"
-    echo "   1. Drag ClipDump.app into Applications"
-    echo "   2. Double-click \"Install CLI.command\" inside the DMG (for \`clipdump\` in Terminal)"
-    echo "   3. Eject \"Install Clip Dump\" and run: ./cleanup"
+    echo "   1. Drag ClipDump into Applications"
+    echo "   2. Open ClipDump once (automatically installs \`clipdump\` in PATH, like VS Code)"
+    echo "   3. Run: ./cleanup"
 }
 
 main "$@"
