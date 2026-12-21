@@ -19,4 +19,4 @@ git clone https://github.com/<your-username>/clipdump.git && cd clipdump && ./in
 
 ## License
 
-[Created by **Saif Wahabi**.](LICENSE.md)
+[Created by **Saif Wahabi**.](LICENSE)
