@@ -10,7 +10,11 @@ Built by **Saif Wahabi** in native **Swift & AppKit**, Clip Dump connects **any 
 git clone https://github.com/saifwahabi/clipdump.git && cd clipdump && ./install
 ```
 
-*(Requires macOS 12+ and Xcode Command Line Tools. Installs `/Applications/ClipDump.app` + the global `clipdump` Terminal command, then deletes the cloned folder automatically. Pass `./install --keep` to keep the repo folder.)*
+1. Drag **`ClipDump.app`** into **Applications** inside the opened `ClipDump.dmg` window.
+2. Double-click **`Install CLI.command`** inside the DMG if you want the global `clipdump` Terminal command.
+3. Run **`./cleanup`** afterwards to eject the DMG and delete the temporary installer/repo folder.
+
+*(Requires macOS 12+ and Xcode Command Line Tools. Pass `./install --fast` for faster local compilation. Automatically signs with a Keychain `Code Signing` certificate named `clipdump` if present so macOS permissions persist across rebuilds.)*
 
 ## Documentation
 

@@ -17,12 +17,13 @@ mkdir -p "$BIN_DIR" "$MACOS_DIR" "$RES_DIR"
 ARCH="$(uname -m)"
 HOST_VER="$(sw_vers -productVersion | awk -F. '{print $1"."($2==""?"0":$2)}')"
 MIN_VER="12.0"
+SWIFT_OPT="${SWIFT_OPT:--O}"
 
-echo "▸ Compiling CLI binary -> bin/clipdump ($ARCH, min macOS $MIN_VER)"
-if ! swiftc -O -target "${ARCH}-apple-macosx${MIN_VER}" "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" -o "$BIN_DIR/clipdump"; then
+echo "▸ Compiling CLI binary -> bin/clipdump ($ARCH, min macOS $MIN_VER, $SWIFT_OPT)"
+if ! swiftc "$SWIFT_OPT" -target "${ARCH}-apple-macosx${MIN_VER}" "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" -o "$BIN_DIR/clipdump"; then
     echo "▸ Fallback: compiling for host macOS $HOST_VER"
     MIN_VER="$HOST_VER"
-    swiftc -O "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" -o "$BIN_DIR/clipdump"
+    swiftc "$SWIFT_OPT" "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" -o "$BIN_DIR/clipdump"
 fi
 chmod +x "$BIN_DIR/clipdump"
 ln -sfn "clipdump" "$BIN_DIR/router"
@@ -51,6 +52,19 @@ for candidate in \
     fi
 done
 
+CACHED_ICNS="$BUILD_DIR/AppIcon.icns"
+ICON_STAMP="$BUILD_DIR/.icon-stamp"
+ICON_MTIME="default"
+if [[ -n "$CUSTOM_ICON" ]]; then
+    ICON_MTIME="$(stat -f '%m' "$CUSTOM_ICON" 2>/dev/null || echo 0)"
+fi
+SCRIPT_MTIME="$(stat -f '%m' "${BASH_SOURCE[0]}" 2>/dev/null || echo 0)"
+WANT_STAMP="${CUSTOM_ICON:-default}|${ICON_MTIME}|${SCRIPT_MTIME}"
+
+if [[ -f "$CACHED_ICNS" && -f "$ICON_STAMP" && "$(cat "$ICON_STAMP" 2>/dev/null || true)" == "$WANT_STAMP" ]]; then
+    echo "▸ Using cached AppIcon.icns"
+    cp "$CACHED_ICNS" "$RES_DIR/AppIcon.icns"
+else
 if [[ -n "$CUSTOM_ICON" ]]; then
     echo "▸ Processing custom icon: $CUSTOM_ICON"
     /usr/bin/swift - "$CUSTOM_ICON" "$TMP_ICON_DIR/base.png" <<'SWIFT'
@@ -214,6 +228,9 @@ if [[ -f "$TMP_ICON_DIR/base.png" ]]; then
         sips -z "$px2" "$px2" "$TMP_ICON_DIR/base.png" --out "$ICONSET_DIR/icon_${px}x${px}@2x.png" >/dev/null
     done
     iconutil -c icns "$ICONSET_DIR" -o "$RES_DIR/AppIcon.icns"
+    cp "$RES_DIR/AppIcon.icns" "$CACHED_ICNS"
+    printf '%s' "$WANT_STAMP" > "$ICON_STAMP"
+fi
 fi
 
 echo "▸ Writing Info.plist (LSMinimumSystemVersion=$MIN_VER)"
@@ -262,20 +279,38 @@ PLIST
 
 echo "▸ Signing & registering $BUNDLE_NAME"
 xattr -cr "$APP_DIR" >/dev/null 2>&1 || true
-CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
-codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP_DIR" >/dev/null 2>&1 || true
+DESIRED_IDENTITY="${CODESIGN_IDENTITY:-clipdump}"
+if [[ "$DESIRED_IDENTITY" != "-" ]]; then
+    if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$DESIRED_IDENTITY\""; then
+        CODESIGN_IDENTITY="$DESIRED_IDENTITY"
+        echo "   Code signing identity: $CODESIGN_IDENTITY"
+    else
+        echo "   Identity '$DESIRED_IDENTITY' not found in Keychain; using ad-hoc ('-')."
+        echo "   Tip: Create a 'Code Signing' certificate named '$DESIRED_IDENTITY' in Keychain Access to preserve permissions across rebuilds."
+        CODESIGN_IDENTITY="-"
+    fi
+else
+    CODESIGN_IDENTITY="-"
+fi
+
+if ! codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP_DIR" >/dev/null 2>&1; then
+    echo "   Fallback: signing ad-hoc ('-')"
+    codesign --force --deep --sign - "$APP_DIR"
+fi
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" >/dev/null 2>&1 || true
 
-if [[ -d "/opt/homebrew/bin" && -w "/opt/homebrew/bin" ]]; then
-    ln -sfn "$BIN_DIR/clipdump" "/opt/homebrew/bin/clipdump"
-    echo "   Linked CLI: /opt/homebrew/bin/clipdump"
-elif [[ -d "/usr/local/bin" && -w "/usr/local/bin" ]]; then
-    ln -sfn "$BIN_DIR/clipdump" "/usr/local/bin/clipdump"
-    echo "   Linked CLI: /usr/local/bin/clipdump"
-else
-    mkdir -p "$HOME/.local/bin"
-    ln -sfn "$BIN_DIR/clipdump" "$HOME/.local/bin/clipdump"
-    echo "   Linked CLI: $HOME/.local/bin/clipdump"
+if [[ "${SKIP_CLI_LINK:-0}" != "1" ]]; then
+    if [[ -d "/opt/homebrew/bin" && -w "/opt/homebrew/bin" ]]; then
+        ln -sfn "$BIN_DIR/clipdump" "/opt/homebrew/bin/clipdump"
+        echo "   Linked CLI: /opt/homebrew/bin/clipdump"
+    elif [[ -d "/usr/local/bin" && -w "/usr/local/bin" ]]; then
+        ln -sfn "$BIN_DIR/clipdump" "/usr/local/bin/clipdump"
+        echo "   Linked CLI: /usr/local/bin/clipdump"
+    else
+        mkdir -p "$HOME/.local/bin"
+        ln -sfn "$BIN_DIR/clipdump" "$HOME/.local/bin/clipdump"
+        echo "   Linked CLI: $HOME/.local/bin/clipdump"
+    fi
 fi
 
 echo "✅ Built $APP_DIR"

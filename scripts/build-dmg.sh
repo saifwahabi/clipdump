@@ -9,7 +9,9 @@ APP_DIR="$BUILD_DIR/$BUNDLE_NAME"
 DMG_FINAL="$BUILD_DIR/ClipDump.dmg"
 VOL_NAME="Install Clip Dump"
 
-"$ROOT_DIR/scripts/build-app.sh"
+if [[ "${SKIP_BUILD:-0}" != "1" || ! -d "$APP_DIR" ]]; then
+    SKIP_CLI_LINK=1 "$ROOT_DIR/scripts/build-app.sh"
+fi
 
 TMP_DMG_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DMG_DIR"' EXIT
@@ -22,6 +24,64 @@ mkdir -p "$BG_DIR"
 cp -R "$APP_DIR" "$STAGE_DIR/$BUNDLE_NAME"
 ln -s /Applications "$STAGE_DIR/Applications"
 
+cat > "$STAGE_DIR/Install CLI.command" <<'CLI_CMD'
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_PATH=""
+if [[ -d "/Applications/ClipDump.app" ]]; then
+    APP_PATH="/Applications/ClipDump.app"
+elif [[ -d "$HOME/Applications/ClipDump.app" ]]; then
+    APP_PATH="$HOME/Applications/ClipDump.app"
+else
+    echo "✖ ClipDump.app not found in /Applications or ~/Applications."
+    echo "  Drag ClipDump.app into Applications first, then run Install CLI.command again."
+    read -r -p "Press Enter to close..." _
+    exit 1
+fi
+
+xattr -dr com.apple.quarantine "$APP_PATH" >/dev/null 2>&1 || true
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_PATH" >/dev/null 2>&1 || true
+
+CLI_DIR=""
+if [[ -d "/opt/homebrew/bin" && -w "/opt/homebrew/bin" ]]; then
+    CLI_DIR="/opt/homebrew/bin"
+elif [[ -d "/usr/local/bin" && -w "/usr/local/bin" ]]; then
+    CLI_DIR="/usr/local/bin"
+else
+    CLI_DIR="$HOME/.local/bin"
+    mkdir -p "$CLI_DIR"
+fi
+
+CLI_TARGET="$CLI_DIR/clipdump"
+rm -f "$CLI_TARGET"
+cat > "$CLI_TARGET" <<EOF
+#!/usr/bin/env bash
+exec "$APP_PATH/Contents/MacOS/ClipDump" --cli "\$@"
+EOF
+chmod +x "$CLI_TARGET"
+
+if [[ "$CLI_DIR" == "$HOME/.local/bin" ]] && [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
+    ZSHRC="$HOME/.zshrc"
+    if [[ ! -f "$ZSHRC" ]] || ! grep -q '\.local/bin' "$ZSHRC"; then
+        printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$ZSHRC"
+        echo "▸ Added ~/.local/bin to ~/.zshrc (restart Terminal or run: source ~/.zshrc)"
+    fi
+fi
+
+echo "✅ Installed Terminal command: $CLI_TARGET"
+echo "   Run: clipdump"
+read -r -p "Press Enter to close..." _
+CLI_CMD
+chmod +x "$STAGE_DIR/Install CLI.command"
+
+CACHED_BG="$BUILD_DIR/installer-bg.tiff"
+BG_STAMP="$BUILD_DIR/.bg-stamp"
+DMG_SCRIPT_MTIME="$(stat -f '%m' "${BASH_SOURCE[0]}" 2>/dev/null || echo 0)"
+if [[ -f "$CACHED_BG" && -f "$BG_STAMP" && "$(cat "$BG_STAMP" 2>/dev/null || true)" == "$DMG_SCRIPT_MTIME" ]]; then
+    echo "▸ Using cached Retina installer background"
+    cp "$CACHED_BG" "$BG_DIR/installer-bg.tiff"
+else
 echo "▸ Designing Retina HiDPI installer background (660x400 @1x + @2x)"
 /usr/bin/swift - "$TMP_DMG_DIR/installer-bg@1x.png" "$TMP_DMG_DIR/installer-bg@2x.png" <<'SWIFT'
 import AppKit
@@ -102,11 +162,23 @@ func renderBackground(scale: Int, outPath: String) throws {
             padPath.lineWidth = 1.0
             padPath.stroke()
         }
-        drawPad(cx: 175, cy: 178)
-        drawPad(cx: 485, cy: 178)
+        drawPad(cx: 175, cy: 196)
+        drawPad(cx: 485, cy: 196)
+
+        // Bottom CLI pill slot
+        let cliRect = NSRect(x: 205, y: 26, width: 250, height: 76)
+        let cliPath = NSBezierPath(roundedRect: cliRect, xRadius: 16, yRadius: 16)
+        cg.saveGState()
+        cg.setShadow(offset: CGSize(width: 0, height: -3), blur: 12, color: NSColor.black.withAlphaComponent(0.05).cgColor)
+        NSColor.white.withAlphaComponent(0.76).setFill()
+        cliPath.fill()
+        cg.restoreGState()
+        NSColor.black.withAlphaComponent(0.08).setStroke()
+        cliPath.lineWidth = 1.0
+        cliPath.stroke()
 
         // Sleek Guided Directional Arrow (App -> Applications)
-        let arrowY: CGFloat = 188
+        let arrowY: CGFloat = 206
         let startX: CGFloat = 278
         let endX: CGFloat = 382
 
@@ -139,6 +211,9 @@ try renderBackground(scale: 2, outPath: out2x)
 SWIFT
 
 tiffutil -cathidpicheck "$TMP_DMG_DIR/installer-bg@1x.png" "$TMP_DMG_DIR/installer-bg@2x.png" -out "$BG_DIR/installer-bg.tiff"
+cp "$BG_DIR/installer-bg.tiff" "$CACHED_BG"
+printf '%s' "$DMG_SCRIPT_MTIME" > "$BG_STAMP"
+fi
 
 echo "▸ Creating DMG image"
 rm -f "$DMG_FINAL"
@@ -181,18 +256,19 @@ tell application "Finder"
         set current view of container window to icon view
         set toolbar visible of container window to false
         set statusbar visible of container window to false
-        set the bounds of container window to {240, 180, 900, 608}
+        set the bounds of container window to {240, 180, 900, 620}
         set viewOptions to the icon view options of container window
         set arrangement of viewOptions to not arranged
         set icon size of viewOptions to 96
         set text size of viewOptions to 13
         set background picture of viewOptions to file ".background:installer-bg.tiff"
-        set position of item "$BUNDLE_NAME" of container window to {175, 210}
-        set position of item "Applications" of container window to {485, 210}
+        set position of item "$BUNDLE_NAME" of container window to {175, 194}
+        set position of item "Applications" of container window to {485, 194}
+        set position of item "Install CLI.command" of container window to {330, 326}
         close
         open
         update without registering applications
-        delay 2
+        delay 1
     end tell
 end tell
 APPLESCRIPT
@@ -200,8 +276,9 @@ APPLESCRIPT
 sync
 hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || hdiutil detach "$MOUNT_POINT" -force >/dev/null
 
-echo "▸ Compressing final installer -> $DMG_FINAL"
-hdiutil convert "$DMG_RW" -format UDZO -imagekey zlib-level=9 -o "$DMG_FINAL" >/dev/null
+DMG_ZLIB_LEVEL="${DMG_ZLIB_LEVEL:-9}"
+echo "▸ Compressing final installer (zlib-level=$DMG_ZLIB_LEVEL) -> $DMG_FINAL"
+hdiutil convert "$DMG_RW" -format UDZO -imagekey "zlib-level=$DMG_ZLIB_LEVEL" -o "$DMG_FINAL" >/dev/null
 
 ICON_SRC="$APP_DIR/Contents/Resources/AppIcon.icns"
 if [[ -f "$ICON_SRC" ]]; then

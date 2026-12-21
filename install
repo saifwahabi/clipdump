@@ -1,25 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Clip Dump — Self-Cleaning Installer (`./install`)
-# Run inside the downloaded repo:
-#   1. Compiles ClipDump.app & clipdump CLI
-#   2. Installs /Applications/ClipDump.app (or ~/Applications/ClipDump.app)
-#   3. Installs standalone `clipdump` command onto PATH
-#   4. Deletes this repo folder (pass `--keep` to keep the folder)
+# Clip Dump — Fast DMG Installer (`./install`)
+#   1. Builds `build/ClipDump.dmg` (signed with `clipdump` if present in Keychain, else ad-hoc `-`)
+#   2. Opens `ClipDump.dmg` containing `ClipDump.app` + `Install CLI.command`
+#   3. Run `./cleanup` afterwards to unmount the DMG and delete the DMG + repo folder
 
 main() {
-    local KEEP_FOLDER=0
-    if [[ "${1:-}" == "--keep" ]]; then
-        KEEP_FOLDER=1
-    fi
+    local SWIFT_OPT="${SWIFT_OPT:--O}"
+    for arg in "$@"; do
+        case "$arg" in
+            --fast)
+                SWIFT_OPT="-Onone"
+                ;;
+            -h|--help)
+                echo "Usage: ./install [--fast]"
+                echo "  --fast   Compile without -O optimization for faster local build"
+                exit 0
+                ;;
+        esac
+    done
 
     if [[ "$(uname -s)" != "Darwin" ]]; then
         echo "✖ Clip Dump requires macOS." >&2
         exit 1
     fi
 
-    for tool in swiftc ditto; do
+    for tool in swiftc hdiutil; do
         if ! command -v "$tool" >/dev/null 2>&1; then
             echo "✖ Missing '$tool'. Install Xcode Command Line Tools first: xcode-select --install" >&2
             exit 1
@@ -29,86 +36,39 @@ main() {
     local ROOT_DIR
     ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-    if [[ ! -f "$ROOT_DIR/scripts/clipdump.swift" || ! -f "$ROOT_DIR/scripts/life.swift" || ! -f "$ROOT_DIR/scripts/build-app.sh" ]]; then
+    if [[ ! -f "$ROOT_DIR/scripts/clipdump.swift" || ! -f "$ROOT_DIR/scripts/life.swift" || ! -f "$ROOT_DIR/scripts/build-app.sh" || ! -f "$ROOT_DIR/scripts/build-dmg.sh" ]]; then
         echo "✖ Run ./install from inside the Clip Dump repository folder." >&2
         exit 1
     fi
 
-    local CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
-    echo "▸ Building ClipDump.app & clipdump CLI..."
-    chmod +x "$ROOT_DIR/scripts/build-app.sh"
-    CODESIGN_IDENTITY="$CODESIGN_IDENTITY" "$ROOT_DIR/scripts/build-app.sh"
+    local CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-clipdump}"
+    local DMG_ZLIB_LEVEL="${DMG_ZLIB_LEVEL:-1}"
 
-    local BUILT_APP="$ROOT_DIR/build/ClipDump.app"
-    local BUILT_BIN="$ROOT_DIR/bin/clipdump"
+    chmod +x "$ROOT_DIR/scripts/build-app.sh" "$ROOT_DIR/scripts/build-dmg.sh"
+    if [[ -f "$ROOT_DIR/cleanup" ]]; then
+        chmod +x "$ROOT_DIR/cleanup"
+    fi
 
-    if [[ ! -d "$BUILT_APP" || ! -x "$BUILT_BIN" ]]; then
-        echo "✖ Build failed: expected artifacts missing." >&2
+    echo "▸ Building ClipDump.dmg..."
+    CODESIGN_IDENTITY="$CODESIGN_IDENTITY" \
+    SWIFT_OPT="$SWIFT_OPT" \
+    DMG_ZLIB_LEVEL="$DMG_ZLIB_LEVEL" \
+    "$ROOT_DIR/scripts/build-dmg.sh"
+
+    local DMG_FINAL="$ROOT_DIR/build/ClipDump.dmg"
+    if [[ ! -f "$DMG_FINAL" ]]; then
+        echo "✖ Build failed: $DMG_FINAL missing." >&2
         exit 1
     fi
 
-    # Stop any running instance before replacing installed binaries
-    pkill -x "ClipDump" >/dev/null 2>&1 || true
-    pkill -x "clipdump" >/dev/null 2>&1 || true
-    sleep 0.3
+    echo "▸ Opening $DMG_FINAL..."
+    open "$DMG_FINAL"
 
-    # 1. Install ClipDump.app
-    local INSTALL_APP
-    if [[ -w "/Applications" ]]; then
-        INSTALL_APP="/Applications/ClipDump.app"
-    else
-        mkdir -p "$HOME/Applications"
-        INSTALL_APP="$HOME/Applications/ClipDump.app"
-    fi
-
-    echo "▸ Installing app -> $INSTALL_APP"
-    rm -rf "$INSTALL_APP"
-    ditto "$BUILT_APP" "$INSTALL_APP"
-    xattr -dr com.apple.quarantine "$INSTALL_APP" >/dev/null 2>&1 || true
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_APP" >/dev/null 2>&1 || true
-
-    # 2. Install standalone `clipdump` CLI binary on PATH (survives repo deletion)
-    local CLI_DIR
-    if [[ -d "/opt/homebrew/bin" && -w "/opt/homebrew/bin" ]]; then
-        CLI_DIR="/opt/homebrew/bin"
-    elif [[ -d "/usr/local/bin" && -w "/usr/local/bin" ]]; then
-        CLI_DIR="/usr/local/bin"
-    else
-        CLI_DIR="$HOME/.local/bin"
-        mkdir -p "$CLI_DIR"
-    fi
-
-    local CLI_TARGET="$CLI_DIR/clipdump"
-    echo "▸ Installing CLI command -> $CLI_TARGET"
-    rm -f "$CLI_TARGET"
-    cp "$BUILT_BIN" "$CLI_TARGET"
-    chmod +x "$CLI_TARGET"
-    codesign --force --sign "$CODESIGN_IDENTITY" "$CLI_TARGET" >/dev/null 2>&1 || true
-
-    if [[ "$CLI_DIR" == "$HOME/.local/bin" ]] && [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
-        local ZSHRC="$HOME/.zshrc"
-        if [[ ! -f "$ZSHRC" ]] || ! grep -q '\.local/bin' "$ZSHRC"; then
-            printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$ZSHRC"
-            echo "▸ Added ~/.local/bin to ~/.zshrc (restart Terminal or run: source ~/.zshrc)"
-        fi
-    fi
-
-    # 3. Leave the directory and delete the downloaded repo folder
-    cd "$HOME"
-    if [[ "$KEEP_FOLDER" -eq 0 ]]; then
-        if [[ "$ROOT_DIR" == "/" || "$ROOT_DIR" == "$HOME" || -d "$ROOT_DIR/backend" || -d "$ROOT_DIR/frontend" ]]; then
-            echo "▸ Keeping folder (safety guard: dev/home directory detected: $ROOT_DIR)"
-        else
-            echo "▸ Removing downloaded repository folder: $ROOT_DIR"
-            rm -rf "$ROOT_DIR"
-        fi
-    fi
-
-    echo "✅ Clip Dump installed cleanly!"
-    echo "   App: $INSTALL_APP"
-    echo "   CLI: $CLI_TARGET"
-    echo "   Launch App: open \"$INSTALL_APP\""
-    echo "   Run CLI:    clipdump"
+    echo ""
+    echo "✅ ClipDump.dmg is ready!"
+    echo "   1. Drag ClipDump.app into Applications"
+    echo "   2. Double-click \"Install CLI.command\" inside the DMG (for \`clipdump\` in Terminal)"
+    echo "   3. Eject \"Install Clip Dump\" and run: ./cleanup"
 }
 
 main "$@"

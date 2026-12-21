@@ -15941,7 +15941,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     func windowWillClose(_ notification: Notification) {
-        if !Bundle.main.bundlePath.hasSuffix(".app") {
+        if CommandLine.arguments.contains("--cli") || !Bundle.main.bundlePath.hasSuffix(".app") {
             NSApp.setActivationPolicy(.accessory)
         }
     }
@@ -18650,7 +18650,8 @@ func runClipDumpMain() {
         explicitRootPath = args[idx + 1]
     }
 
-    let isAppBundle = Bundle.main.bundlePath.hasSuffix(".app")
+    let isCLIFlag = args.contains("--cli")
+    let isAppBundle = !isCLIFlag && Bundle.main.bundlePath.hasSuffix(".app")
     let cwd = FileManager.default.currentDirectoryPath
     let detectedCLIURL: URL? = {
         if !explicitRootPath.isEmpty {
