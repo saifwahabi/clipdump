@@ -7,7 +7,7 @@ Built by **Saif Wahabi** in native **Swift & AppKit**, Clip Dump connects **any 
 ## Fast Install
 
 ```bash
-git clone https://github.com/<your-username>/clipdump.git && cd clipdump && ./install
+git clone https://github.com/saifwahabi/clipdump.git && cd clipdump && ./install
 ```
 
 *(Requires macOS 12+ and Xcode Command Line Tools. Installs `/Applications/ClipDump.app` + the global `clipdump` Terminal command, then deletes the cloned folder automatically. Pass `./install --keep` to keep the repo folder.)*
