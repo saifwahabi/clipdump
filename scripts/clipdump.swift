@@ -18292,7 +18292,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !Bundle.main.bundlePath.hasSuffix(".app") {
-            let candidates = [
+            let candidates: [String] = [
                 root?.appendingPathComponent("build/ClipDump.app/Contents/Resources/AppIcon.icns").path,
                 root?.appendingPathComponent("assets/AppIcon.png").path,
                 "/Applications/ClipDump.app/Contents/Resources/AppIcon.icns",

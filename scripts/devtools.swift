@@ -1419,7 +1419,7 @@ final class DBPageController: NSObject, NSTableViewDataSource, NSTableViewDelega
         let refreshBtn = makeActionButton("Refresh", symbol: "arrow.clockwise", controlSize: .small) { [weak self] in
             self?.reloadSchemaTables()
         }
-        let previewBtn = makeActionButton("Preview 50 Rows", symbol: "tablecells", accent: true, controlSize: .small) { [weak self] in
+        let previewBtn = makeActionButton("Preview 50 Rows", symbol: "tablecells", controlSize: .small, accent: true) { [weak self] in
             guard let self = self, !self.selectedSchemaTable.isEmpty,
                   let conn = self.selectedConnection(from: self.schemaConnPopup) else { return }
             let sql: String
