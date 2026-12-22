@@ -3110,6 +3110,7 @@ final class SkillStore {
             - **Mail & Messages :** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <à> | <sujet>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <nom>`, `@@messages-draft: <nom|tél>`, `@@messages-send: <nom|tél>`, `@@messages-read`, `@@messages-find`
             - **Navigation & Raccourcis :** `@@open: <url> [| App]`, `@@reveal: <chemin>`, `@@app-open: <App>`, `@@maps: <lieu>`, `@@maps-route: <de> -> <à> [| transit|walk|drive]`, `@@web-search: <requête> [#google|#youtube|#maps|#github]`, `@@shortcut: <Nom>`
             - **API & WebSocket :** `@@api: <METHOD> <url>` (lignes `header`/`query`/`body:`, secrets `{{secret:NAME}}`), `@@api-secrets` (noms uniquement), `@@ws: <ws://|wss://url>`
+            - **Base de données :** `@@db-list`, `@@db-tables: <conn>`, `@@db-schema: <conn> [| <table>]`, `@@db-query: <conn>` (SQL/Redis dans le corps, `#json`)
 
             ## 5. Compétences (Skills)
             - `@@skill-tree`, `@@skill-read: <dossier/fichier.md>`, `@@skill-search`, `@@skill-create`, `@@skill-edit`, `@@skill-insert`, `@@skill-move`, `@@skill-delete`, `@@skill-enable`, `@@skill-disable`
@@ -3144,6 +3145,7 @@ final class SkillStore {
             - **Mail & Messages:** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <to_or_name> | <subject>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <name>`, `@@messages-draft: <name_or_phone>`, `@@messages-send`, `@@messages-read`, `@@messages-find`
             - **Navigation & Shortcuts:** `@@open: <url> [| App]`, `@@reveal: <path>`, `@@app-open: <App>`, `@@maps: <place> [#apple]`, `@@maps-route: <from> -> <to> [| transit|walk|drive] [#apple]`, `@@web-search: <q> [#google|#youtube|#maps|#github|#perplexity]`, `@@shortcut: <Name>`
             - **API & WebSocket:** `@@api: <METHOD> <url>` (`header`/`query`/`body:` lines, Keychain `{{secret:NAME}}`), `@@api-secrets` (names only), `@@ws: <ws://|wss://url>`
+            - **Databases:** `@@db-list`, `@@db-tables: <conn>`, `@@db-schema: <conn> [| <table>]`, `@@db-query: <conn>` (SQL/Redis body, `#json`)
 
             ## 5. Skills Catalog
             - Manage skills via `@@skill-tree`, `@@skill-read: <folder/file.md>`, `@@skill-search`, `@@skill-create`, `@@skill-edit`, `@@skill-insert`, `@@skill-move`, `@@skill-delete`, `@@skill-enable`, `@@skill-disable`.
@@ -3541,6 +3543,14 @@ func canonicalActionKind(_ rawKind: String) -> String {
         return "api-secrets"
     case "ws", "websocket":
         return "ws"
+    case "db-list", "db-connections", "dbs":
+        return "db-list"
+    case "db-tables", "tables":
+        return "db-tables"
+    case "db-schema", "db-describe", "schema":
+        return "db-schema"
+    case "db-query", "sql", "db":
+        return "db-query"
     default:
         return k
     }
@@ -7041,7 +7051,8 @@ func runPayload(
        clean.hasPrefix("# CONTACTS") ||
        clean.hasPrefix("# MESSAGES") ||
        clean.hasPrefix("# API ") ||
-       clean.hasPrefix("# WEBSOCKET") {
+       clean.hasPrefix("# WEBSOCKET") ||
+       clean.hasPrefix("# DB ") {
         onState?(.copied)
         completion?(false)
         return false
@@ -15429,7 +15440,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         case sources = 5
         case settings = 6
         case about = 7
-        case api = 8
+        case db = 8
     }
 
     weak var controller: MenuBarController?
@@ -15468,7 +15479,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     private var rawExpandedEventIds = Set<String>()
     private var filteredEvents: [RouterEvent] = []
     private var activityVisibleLimit = 25
-    private var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .sources, .api, .settings, .about]
+    private var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .sources, .db, .settings, .about]
 
     private static let clockTimeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -15479,7 +15490,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     private var dashboardPageController: DashboardPageController!
     private var gitPageController: GitGraphPageController!
     private var skillsPageController: SkillsPageController!
-    private var apiPageController: APIPageController!
+    private var dbPageController: DBPageController!
 
     private var sourcesScroll: NSScrollView!
     private var sourcesStack: NSStackView!
@@ -15488,6 +15499,8 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     private var settingsStack: NSStackView!
     private var settingsTargetWorkspaceId: String?
     private var docsFolderFieldRef: NSTextField?
+    private var apiSecretNameFieldRef: NSTextField?
+    private var apiSecretValueFieldRef: NSSecureTextField?
     private var plansFolderFieldRef: NSTextField?
     private var prefixFieldRef: NSTextField?
     private var localMouseMonitor: Any?
@@ -15621,7 +15634,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             (.activity, L10n.t("Activity", "Activité"), "clock.fill"),
             (.git, "Git", "arrow.triangle.branch"),
             (.skills, L10n.t("Skills", "Compétences"), "sparkles"),
-            (.api, "API", "network"),
+            (.db, L10n.t("Database", "Base de données"), "cylinder.split.1x2.fill"),
             (.sources, L10n.t("Trusted Apps", "Apps autorisées"), "app.badge.checkmark"),
             (.settings, L10n.t("Settings", "Réglages"), "gearshape.fill")
 ,
@@ -15674,7 +15687,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         setupActivityView()
         setupGitView()
         setupSkillsView()
-        setupAPIView()
+        setupDBView()
         setupSourcesView()
         setupSettingsView()
         setupAboutView()
@@ -15754,9 +15767,9 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         }
     }
 
-    private func setupAPIView() {
-        apiPageController = APIPageController(menuController: controller)
-        embedInContentHost(apiPageController.view)
+    private func setupDBView() {
+        dbPageController = DBPageController(menuController: controller)
+        embedInContentHost(dbPageController.view)
     }
 
     private func setupAboutView() {
@@ -15941,7 +15954,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         activityRootView.isHidden = (tab != .activity)
         gitPageController.view.isHidden = (tab != .git)
         skillsPageController.view.isHidden = (tab != .skills)
-        apiPageController.view.isHidden = (tab != .api)
+        dbPageController.view.isHidden = (tab != .db)
         sourcesScroll.isHidden = (tab != .sources)
         settingsScroll.isHidden = (tab != .settings)
         aboutPageController.view.isHidden = (tab != .about)
@@ -15996,7 +16009,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     func refreshAll() {
-        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .api, .sources, .settings, .about])
+        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .db, .sources, .settings, .about])
     }
 
     private func refreshCurrentTab() {
@@ -16011,7 +16024,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             applyActivityFilter()
         case .git:      gitPageController?.reload()
         case .skills:   skillsPageController?.reload()
-        case .api:      apiPageController?.reload()
+        case .db:       dbPageController?.reload()
         case .sources:  reloadSourcesView()
         case .settings: reloadSettingsView()
         case .about:    aboutPageController?.reload()
@@ -16023,7 +16036,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         navButtons[.projects]?.setTitle(L10n.t("Projects", "Projets"))
         navButtons[.activity]?.setTitle(L10n.t("Activity", "Activité"))
         navButtons[.skills]?.setTitle(L10n.t("Skills", "Compétences"))
-        navButtons[.api]?.setTitle("API")
+        navButtons[.db]?.setTitle(L10n.t("Database", "Base de données"))
         navButtons[.sources]?.setTitle(L10n.t("Trusted Apps", "Apps autorisées"))
         navButtons[.settings]?.setTitle(L10n.t("Settings", "Réglages"))
         activityTitleLabel?.stringValue = L10n.t("Recent Activity", "Activité récente")
@@ -17085,6 +17098,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         case "SHORT":  return "✓ @@shortcut: \(action.target)"
         case "API":    return "✓ @@\(action.kind): \(action.target)"
         case "WS":     return "✓ @@ws: \(action.target)"
+        case "DB":     return "✓ @@\(action.kind): \(action.target)"
         case "PLAN":   return "✓ @@\(action.kind): \(action.target)"
         case "RESTORE": return "✓ @@restore: \(action.target)"
         case "ERROR":  return L10n.t("✖ Couldn't complete \(action.target): \(action.detail)", "✖ Échec pour \(action.target) : \(action.detail)")
@@ -17385,6 +17399,85 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         let card0 = makeGlassCardBox(highlighted: false, innerStack: c0Stack)
         stack.addArrangedSubview(card0)
         card0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+
+        // Group 0B: API Secrets Vault (macOS Keychain)
+        let gSecretsTitle = NSTextField(labelWithString: L10n.t("API Secrets (Keychain Vault)", "Secrets API (Trousseau macOS)"))
+        gSecretsTitle.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        gSecretsTitle.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(gSecretsTitle)
+
+        let secStack = NSStackView()
+        secStack.orientation = .vertical
+        secStack.alignment = .leading
+        secStack.spacing = 8
+        secStack.edgeInsets = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+
+        let secInfo = NSTextField(labelWithString: L10n.t(
+            "Use {{secret:NAME}} in @@api / @@ws commands. Raw values stay in Keychain and are scrubbed from AI responses.",
+            "Utilisez {{secret:NAME}} dans @@api / @@ws. Les valeurs restent dans le Trousseau et sont masquées des réponses."
+        ))
+        secInfo.font = NSFont.systemFont(ofSize: 11.5)
+        secInfo.textColor = .secondaryLabelColor
+        secInfo.lineBreakMode = .byWordWrapping
+        secStack.addArrangedSubview(secInfo)
+        secInfo.widthAnchor.constraint(equalTo: secStack.widthAnchor, constant: -32).isActive = true
+
+        let secAddRow = NSStackView()
+        secAddRow.orientation = .horizontal
+        secAddRow.spacing = 8
+        let sNameField = NSTextField()
+        sNameField.placeholderString = "TEST_JWT"
+        sNameField.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        sNameField.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        apiSecretNameFieldRef = sNameField
+        let sValField = NSSecureTextField()
+        sValField.placeholderString = L10n.t("Secret / token value…", "Valeur du secret / jeton…")
+        sValField.setContentHuggingPriority(.init(1), for: .horizontal)
+        apiSecretValueFieldRef = sValField
+        let sSaveBtn = makeActionButton(L10n.t("Save", "Enregistrer"), symbol: "key.fill", controlSize: .small) { [weak self] in
+            guard let self = self else { return }
+            let n = APISecretVault.sanitizeName(self.apiSecretNameFieldRef?.stringValue ?? "")
+            let v = self.apiSecretValueFieldRef?.stringValue ?? ""
+            guard !n.isEmpty, !v.isEmpty else { return }
+            try? APISecretVault.set(name: n, value: v)
+            self.apiSecretNameFieldRef?.stringValue = ""
+            self.apiSecretValueFieldRef?.stringValue = ""
+            self.invalidateTabs([.settings])
+        }
+        secAddRow.addArrangedSubview(sNameField)
+        secAddRow.addArrangedSubview(sValField)
+        secAddRow.addArrangedSubview(sSaveBtn)
+        secStack.addArrangedSubview(secAddRow)
+        secAddRow.widthAnchor.constraint(equalTo: secStack.widthAnchor, constant: -32).isActive = true
+
+        let secretNames = APISecretVault.listNames()
+        for keyName in secretNames {
+            let kRow = NSStackView()
+            kRow.orientation = .horizontal
+            kRow.alignment = .centerY
+            kRow.spacing = 8
+            let kLbl = NSTextField(labelWithString: "\(keyName)  ·  {{secret:\(keyName)}}")
+            kLbl.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+            let kSp = NSView(); kSp.setContentHuggingPriority(.init(1), for: .horizontal)
+            let cpBtn = makeActionButton(L10n.t("Copy Tag", "Copier"), symbol: "doc.on.clipboard", controlSize: .small) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString("{{secret:\(keyName)}}", forType: .string)
+            }
+            let delBtn = makeActionButton(L10n.t("Remove", "Retirer"), symbol: "trash", controlSize: .small) { [weak self] in
+                APISecretVault.delete(name: keyName)
+                self?.invalidateTabs([.settings])
+            }
+            kRow.addArrangedSubview(kLbl)
+            kRow.addArrangedSubview(kSp)
+            kRow.addArrangedSubview(cpBtn)
+            kRow.addArrangedSubview(delBtn)
+            secStack.addArrangedSubview(kRow)
+            kRow.widthAnchor.constraint(equalTo: secStack.widthAnchor, constant: -32).isActive = true
+        }
+
+        let cardSecrets = makeGlassCardBox(highlighted: false, innerStack: secStack)
+        stack.addArrangedSubview(cardSecrets)
+        cardSecrets.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
 
         // Group 1: Clipboard & Safety
         let g1Title = NSTextField(labelWithString: L10n.t("Clipboard & Safety", "Presse-papiers et sécurité"))
