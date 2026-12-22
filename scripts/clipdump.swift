@@ -3109,6 +3109,7 @@ final class SkillStore {
             - **Minuteurs :** `@@timer-start: <25m|1h30m|90s> [| label]`, `@@timer-list`, `@@timer-pause`, `@@timer-resume`, `@@timer-edit: <id> | <+5m|durée>`, `@@timer-stop`
             - **Mail & Messages :** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <à> | <sujet>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <nom>`, `@@messages-draft: <nom|tél>`, `@@messages-send: <nom|tél>`, `@@messages-read`, `@@messages-find`
             - **Navigation & Raccourcis :** `@@open: <url> [| App]`, `@@reveal: <chemin>`, `@@app-open: <App>`, `@@maps: <lieu>`, `@@maps-route: <de> -> <à> [| transit|walk|drive]`, `@@web-search: <requête> [#google|#youtube|#maps|#github]`, `@@shortcut: <Nom>`
+            - **API & WebSocket :** `@@api: <METHOD> <url>` (lignes `header`/`query`/`body:`, secrets `{{secret:NAME}}`), `@@api-secrets` (noms uniquement), `@@ws: <ws://|wss://url>`
 
             ## 5. Compétences (Skills)
             - `@@skill-tree`, `@@skill-read: <dossier/fichier.md>`, `@@skill-search`, `@@skill-create`, `@@skill-edit`, `@@skill-insert`, `@@skill-move`, `@@skill-delete`, `@@skill-enable`, `@@skill-disable`
@@ -3142,6 +3143,7 @@ final class SkillStore {
             - **Timers:** `@@timer-start: <25m|1h30m|90s> [| label]`, `@@timer-list`, `@@timer-pause`, `@@timer-resume`, `@@timer-edit: <id> | <+5m|dur>`, `@@timer-stop`
             - **Mail & Messages:** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <to_or_name> | <subject>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <name>`, `@@messages-draft: <name_or_phone>`, `@@messages-send`, `@@messages-read`, `@@messages-find`
             - **Navigation & Shortcuts:** `@@open: <url> [| App]`, `@@reveal: <path>`, `@@app-open: <App>`, `@@maps: <place> [#apple]`, `@@maps-route: <from> -> <to> [| transit|walk|drive] [#apple]`, `@@web-search: <q> [#google|#youtube|#maps|#github|#perplexity]`, `@@shortcut: <Name>`
+            - **API & WebSocket:** `@@api: <METHOD> <url>` (`header`/`query`/`body:` lines, Keychain `{{secret:NAME}}`), `@@api-secrets` (names only), `@@ws: <ws://|wss://url>`
 
             ## 5. Skills Catalog
             - Manage skills via `@@skill-tree`, `@@skill-read: <folder/file.md>`, `@@skill-search`, `@@skill-create`, `@@skill-edit`, `@@skill-insert`, `@@skill-move`, `@@skill-delete`, `@@skill-enable`, `@@skill-disable`.
@@ -3533,6 +3535,12 @@ func canonicalActionKind(_ rawKind: String) -> String {
         return "web-search"
     case "shortcut", "shortcuts", "raccourci":
         return "shortcut"
+    case "api", "http", "rest", "fetch-api":
+        return "api"
+    case "api-secrets", "secrets", "secret-list":
+        return "api-secrets"
+    case "ws", "websocket":
+        return "ws"
     default:
         return k
     }
@@ -6978,6 +6986,9 @@ func handleFrame(
         )
 
     default:
+        if let devOutcome = handleDevToolsFrame(ctx, allowInteractivePrompt: allowInteractivePrompt) {
+            return devOutcome
+        }
         if let lifeOutcome = handleLifeFrame(ctx, allowInteractivePrompt: allowInteractivePrompt) {
             return lifeOutcome
         }
@@ -7028,7 +7039,9 @@ func runPayload(
        clean.hasPrefix("# MAIL") ||
        clean.hasPrefix("# TIMERS") ||
        clean.hasPrefix("# CONTACTS") ||
-       clean.hasPrefix("# MESSAGES") {
+       clean.hasPrefix("# MESSAGES") ||
+       clean.hasPrefix("# API ") ||
+       clean.hasPrefix("# WEBSOCKET") {
         onState?(.copied)
         completion?(false)
         return false
@@ -7094,7 +7107,7 @@ func runPayload(
         let standalone = (frames.count == 1)
 
         for frame in frames {
-            if ["read", "filetree", "grep", "skill-read", "skill-tree", "skill-search", "plan-tree", "plan-read", "plan-search"].contains(frame.kind) || lifeReadKinds.contains(frame.kind) {
+            if ["read", "filetree", "grep", "skill-read", "skill-tree", "skill-search", "plan-tree", "plan-read", "plan-search"].contains(frame.kind) || lifeReadKinds.contains(frame.kind) || devToolsReadKinds.contains(frame.kind) {
                 isClipboardInflow = true
             }
             let outcome = handleFrame(
@@ -15416,6 +15429,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         case sources = 5
         case settings = 6
         case about = 7
+        case api = 8
     }
 
     weak var controller: MenuBarController?
@@ -15454,7 +15468,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     private var rawExpandedEventIds = Set<String>()
     private var filteredEvents: [RouterEvent] = []
     private var activityVisibleLimit = 25
-    private var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .sources, .settings, .about]
+    private var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .sources, .api, .settings, .about]
 
     private static let clockTimeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -15465,6 +15479,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     private var dashboardPageController: DashboardPageController!
     private var gitPageController: GitGraphPageController!
     private var skillsPageController: SkillsPageController!
+    private var apiPageController: APIPageController!
 
     private var sourcesScroll: NSScrollView!
     private var sourcesStack: NSStackView!
@@ -15606,6 +15621,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             (.activity, L10n.t("Activity", "Activité"), "clock.fill"),
             (.git, "Git", "arrow.triangle.branch"),
             (.skills, L10n.t("Skills", "Compétences"), "sparkles"),
+            (.api, "API", "network"),
             (.sources, L10n.t("Trusted Apps", "Apps autorisées"), "app.badge.checkmark"),
             (.settings, L10n.t("Settings", "Réglages"), "gearshape.fill")
 ,
@@ -15658,6 +15674,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         setupActivityView()
         setupGitView()
         setupSkillsView()
+        setupAPIView()
         setupSourcesView()
         setupSettingsView()
         setupAboutView()
@@ -15735,6 +15752,11 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             sidebarWidthConstraint.animator().constant = target
             contentHostTopConstraint.animator().constant = targetTop
         }
+    }
+
+    private func setupAPIView() {
+        apiPageController = APIPageController(menuController: controller)
+        embedInContentHost(apiPageController.view)
     }
 
     private func setupAboutView() {
@@ -15919,6 +15941,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         activityRootView.isHidden = (tab != .activity)
         gitPageController.view.isHidden = (tab != .git)
         skillsPageController.view.isHidden = (tab != .skills)
+        apiPageController.view.isHidden = (tab != .api)
         sourcesScroll.isHidden = (tab != .sources)
         settingsScroll.isHidden = (tab != .settings)
         aboutPageController.view.isHidden = (tab != .about)
@@ -15973,7 +15996,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     func refreshAll() {
-        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .sources, .settings, .about])
+        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .api, .sources, .settings, .about])
     }
 
     private func refreshCurrentTab() {
@@ -15988,6 +16011,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             applyActivityFilter()
         case .git:      gitPageController?.reload()
         case .skills:   skillsPageController?.reload()
+        case .api:      apiPageController?.reload()
         case .sources:  reloadSourcesView()
         case .settings: reloadSettingsView()
         case .about:    aboutPageController?.reload()
@@ -15999,6 +16023,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         navButtons[.projects]?.setTitle(L10n.t("Projects", "Projets"))
         navButtons[.activity]?.setTitle(L10n.t("Activity", "Activité"))
         navButtons[.skills]?.setTitle(L10n.t("Skills", "Compétences"))
+        navButtons[.api]?.setTitle("API")
         navButtons[.sources]?.setTitle(L10n.t("Trusted Apps", "Apps autorisées"))
         navButtons[.settings]?.setTitle(L10n.t("Settings", "Réglages"))
         activityTitleLabel?.stringValue = L10n.t("Recent Activity", "Activité récente")
@@ -17058,6 +17083,8 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         case "ROUTE":  return "✓ @@maps-route: \(action.target)"
         case "WEB":    return "✓ @@web-search: \(action.target)"
         case "SHORT":  return "✓ @@shortcut: \(action.target)"
+        case "API":    return "✓ @@\(action.kind): \(action.target)"
+        case "WS":     return "✓ @@ws: \(action.target)"
         case "PLAN":   return "✓ @@\(action.kind): \(action.target)"
         case "RESTORE": return "✓ @@restore: \(action.target)"
         case "ERROR":  return L10n.t("✖ Couldn't complete \(action.target): \(action.detail)", "✖ Échec pour \(action.target) : \(action.detail)")

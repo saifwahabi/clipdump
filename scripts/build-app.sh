@@ -20,10 +20,10 @@ MIN_VER="12.0"
 SWIFT_OPT="${SWIFT_OPT:--O}"
 
 echo "▸ Compiling CLI binary -> bin/clipdump ($ARCH, min macOS $MIN_VER, $SWIFT_OPT)"
-if ! swiftc "$SWIFT_OPT" -target "${ARCH}-apple-macosx${MIN_VER}" "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" -o "$BIN_DIR/clipdump"; then
+if ! swiftc "$SWIFT_OPT" -target "${ARCH}-apple-macosx${MIN_VER}" "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" "$ROOT_DIR/scripts/devtools.swift" -o "$BIN_DIR/clipdump"; then
     echo "▸ Fallback: compiling for host macOS $HOST_VER"
     MIN_VER="$HOST_VER"
-    swiftc "$SWIFT_OPT" "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" -o "$BIN_DIR/clipdump"
+    swiftc "$SWIFT_OPT" "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" "$ROOT_DIR/scripts/devtools.swift" -o "$BIN_DIR/clipdump"
 fi
 chmod +x "$BIN_DIR/clipdump"
 ln -sfn "clipdump" "$BIN_DIR/router"
