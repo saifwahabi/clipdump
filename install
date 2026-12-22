@@ -9,15 +9,19 @@ set -euo pipefail
 #   5. Leaves repo intact — run `./cleanup` afterwards to delete the repo folder
 
 main() {
-    local SWIFT_OPT="${SWIFT_OPT:--O}"
+    local SWIFT_OPT="${SWIFT_OPT:--Onone}"
     for arg in "$@"; do
         case "$arg" in
             --fast)
                 SWIFT_OPT="-Onone"
                 ;;
+            --release|--opt)
+                SWIFT_OPT="-O"
+                ;;
             -h|--help)
-                echo "Usage: ./install [--fast]"
-                echo "  --fast   Compile without -O optimization for faster local build"
+                echo "Usage: ./install [--fast | --release]"
+                echo "  --fast     Fast build without -O optimization (default)"
+                echo "  --release  Optimized -O build (slower compile)"
                 exit 0
                 ;;
         esac
