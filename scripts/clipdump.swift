@@ -3110,7 +3110,6 @@ final class SkillStore {
             - **Mail & Messages :** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <à> | <sujet>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <nom>`, `@@messages-draft: <nom|tél>`, `@@messages-send: <nom|tél>`, `@@messages-read`, `@@messages-find`
             - **Navigation & Raccourcis :** `@@open: <url> [| App]`, `@@reveal: <chemin>`, `@@app-open: <App>`, `@@maps: <lieu>`, `@@maps-route: <de> -> <à> [| transit|walk|drive]`, `@@web-search: <requête> [#google|#youtube|#maps|#github]`, `@@shortcut: <Nom>`
             - **API & WebSocket :** `@@api: <METHOD> <url>` (lignes `header`/`query`/`body:`, secrets `{{secret:NAME}}`), `@@api-secrets` (noms uniquement), `@@ws: <ws://|wss://url>`
-            - **Base de données :** `@@db-list`, `@@db-tables: <conn>`, `@@db-schema: <conn> [| <table>]`, `@@db-query: <conn>` (SQL/Redis dans le corps, `#json`)
 
             ## 5. Compétences (Skills)
             - `@@skill-tree`, `@@skill-read: <dossier/fichier.md>`, `@@skill-search`, `@@skill-create`, `@@skill-edit`, `@@skill-insert`, `@@skill-move`, `@@skill-delete`, `@@skill-enable`, `@@skill-disable`
@@ -3145,7 +3144,6 @@ final class SkillStore {
             - **Mail & Messages:** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <to_or_name> | <subject>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <name>`, `@@messages-draft: <name_or_phone>`, `@@messages-send`, `@@messages-read`, `@@messages-find`
             - **Navigation & Shortcuts:** `@@open: <url> [| App]`, `@@reveal: <path>`, `@@app-open: <App>`, `@@maps: <place> [#apple]`, `@@maps-route: <from> -> <to> [| transit|walk|drive] [#apple]`, `@@web-search: <q> [#google|#youtube|#maps|#github|#perplexity]`, `@@shortcut: <Name>`
             - **API & WebSocket:** `@@api: <METHOD> <url>` (`header`/`query`/`body:` lines, Keychain `{{secret:NAME}}`), `@@api-secrets` (names only), `@@ws: <ws://|wss://url>`
-            - **Databases:** `@@db-list`, `@@db-tables: <conn>`, `@@db-schema: <conn> [| <table>]`, `@@db-query: <conn>` (SQL/Redis body, `#json`)
 
             ## 5. Skills Catalog
             - Manage skills via `@@skill-tree`, `@@skill-read: <folder/file.md>`, `@@skill-search`, `@@skill-create`, `@@skill-edit`, `@@skill-insert`, `@@skill-move`, `@@skill-delete`, `@@skill-enable`, `@@skill-disable`.
@@ -3543,14 +3541,6 @@ func canonicalActionKind(_ rawKind: String) -> String {
         return "api-secrets"
     case "ws", "websocket":
         return "ws"
-    case "db-list", "db-connections", "dbs":
-        return "db-list"
-    case "db-tables", "tables":
-        return "db-tables"
-    case "db-schema", "db-describe", "schema":
-        return "db-schema"
-    case "db-query", "sql", "db":
-        return "db-query"
     default:
         return k
     }
@@ -7051,8 +7041,7 @@ func runPayload(
        clean.hasPrefix("# CONTACTS") ||
        clean.hasPrefix("# MESSAGES") ||
        clean.hasPrefix("# API ") ||
-       clean.hasPrefix("# WEBSOCKET") ||
-       clean.hasPrefix("# DB ") {
+       clean.hasPrefix("# WEBSOCKET") {
         onState?(.copied)
         completion?(false)
         return false
@@ -15440,7 +15429,6 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         case sources = 5
         case settings = 6
         case about = 7
-        case db = 8
     }
 
     weak var controller: MenuBarController?
@@ -15479,7 +15467,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     private var rawExpandedEventIds = Set<String>()
     private var filteredEvents: [RouterEvent] = []
     private var activityVisibleLimit = 25
-    private var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .sources, .db, .settings, .about]
+    private var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .sources, .settings, .about]
 
     private static let clockTimeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -15490,7 +15478,6 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     private var dashboardPageController: DashboardPageController!
     private var gitPageController: GitGraphPageController!
     private var skillsPageController: SkillsPageController!
-    private var dbPageController: DBPageController!
 
     private var sourcesScroll: NSScrollView!
     private var sourcesStack: NSStackView!
@@ -15628,25 +15615,45 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         navCol.alignment = .leading
         navCol.spacing = 4
 
-        let navSpecs: [(NavTab, String, String)] = [
+        let topNavSpecs: [(NavTab, String, String)] = [
             (.dashboard, L10n.t("Dashboard", "Tableau de bord"), "square.grid.2x2.fill"),
             (.projects, L10n.t("Projects", "Projets"), "folder.fill"),
             (.activity, L10n.t("Activity", "Activité"), "clock.fill"),
             (.git, "Git", "arrow.triangle.branch"),
             (.skills, L10n.t("Skills", "Compétences"), "sparkles"),
-            (.db, L10n.t("Database", "Base de données"), "cylinder.split.1x2.fill"),
-            (.sources, L10n.t("Trusted Apps", "Apps autorisées"), "app.badge.checkmark"),
-            (.settings, L10n.t("Settings", "Réglages"), "gearshape.fill")
-,
-            (.about, L10n.t("About", "À propos"), "info.circle.fill")
+            (.sources, L10n.t("Trusted Apps", "Apps autorisées"), "app.badge.checkmark")
         ]
-        for (tab, title, symbol) in navSpecs {
+        for (tab, title, symbol) in topNavSpecs {
             let btn = SidebarNavButton(title: title, symbol: symbol)
             btn.onSelect = { [weak self] in
                 self?.switchTab(tab)
             }
             navCol.addArrangedSubview(btn)
             btn.widthAnchor.constraint(equalTo: navCol.widthAnchor).isActive = true
+            navButtons[tab] = btn
+        }
+
+        let bottomDivider = NSBox()
+        bottomDivider.boxType = .separator
+        bottomDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        let bottomNavCol = NSStackView()
+        bottomNavCol.translatesAutoresizingMaskIntoConstraints = false
+        bottomNavCol.orientation = .vertical
+        bottomNavCol.alignment = .leading
+        bottomNavCol.spacing = 4
+
+        let bottomNavSpecs: [(NavTab, String, String)] = [
+            (.settings, L10n.t("Settings", "Réglages"), "gearshape.fill"),
+            (.about, L10n.t("About", "À propos"), "info.circle.fill")
+        ]
+        for (tab, title, symbol) in bottomNavSpecs {
+            let btn = SidebarNavButton(title: title, symbol: symbol)
+            btn.onSelect = { [weak self] in
+                self?.switchTab(tab)
+            }
+            bottomNavCol.addArrangedSubview(btn)
+            btn.widthAnchor.constraint(equalTo: bottomNavCol.widthAnchor).isActive = true
             navButtons[tab] = btn
         }
 
@@ -15660,6 +15667,8 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
 
         sidebarGlass.addSubview(brandClick)
         sidebarGlass.addSubview(navCol)
+        sidebarGlass.addSubview(bottomDivider)
+        sidebarGlass.addSubview(bottomNavCol)
 
         NSLayoutConstraint.activate([
             brandClick.topAnchor.constraint(equalTo: sidebarGlass.topAnchor, constant: 44),
@@ -15668,7 +15677,16 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
 
             navCol.topAnchor.constraint(equalTo: brandClick.bottomAnchor, constant: 16),
             navCol.leadingAnchor.constraint(equalTo: sidebarGlass.leadingAnchor, constant: 12),
-            navCol.trailingAnchor.constraint(equalTo: sidebarGlass.trailingAnchor, constant: -12)
+            navCol.trailingAnchor.constraint(equalTo: sidebarGlass.trailingAnchor, constant: -12),
+
+            bottomDivider.leadingAnchor.constraint(equalTo: sidebarGlass.leadingAnchor, constant: 14),
+            bottomDivider.trailingAnchor.constraint(equalTo: sidebarGlass.trailingAnchor, constant: -14),
+            bottomDivider.bottomAnchor.constraint(equalTo: bottomNavCol.topAnchor, constant: -8),
+            bottomDivider.topAnchor.constraint(greaterThanOrEqualTo: navCol.bottomAnchor, constant: 12),
+
+            bottomNavCol.leadingAnchor.constraint(equalTo: sidebarGlass.leadingAnchor, constant: 12),
+            bottomNavCol.trailingAnchor.constraint(equalTo: sidebarGlass.trailingAnchor, constant: -12),
+            bottomNavCol.bottomAnchor.constraint(equalTo: sidebarGlass.bottomAnchor, constant: -14)
         ])
 
         // 2. Vertical Divider
@@ -15687,7 +15705,6 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         setupActivityView()
         setupGitView()
         setupSkillsView()
-        setupDBView()
         setupSourcesView()
         setupSettingsView()
         setupAboutView()
@@ -15765,11 +15782,6 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             sidebarWidthConstraint.animator().constant = target
             contentHostTopConstraint.animator().constant = targetTop
         }
-    }
-
-    private func setupDBView() {
-        dbPageController = DBPageController(menuController: controller)
-        embedInContentHost(dbPageController.view)
     }
 
     private func setupAboutView() {
@@ -15954,7 +15966,6 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         activityRootView.isHidden = (tab != .activity)
         gitPageController.view.isHidden = (tab != .git)
         skillsPageController.view.isHidden = (tab != .skills)
-        dbPageController.view.isHidden = (tab != .db)
         sourcesScroll.isHidden = (tab != .sources)
         settingsScroll.isHidden = (tab != .settings)
         aboutPageController.view.isHidden = (tab != .about)
@@ -16009,7 +16020,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     func refreshAll() {
-        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .db, .sources, .settings, .about])
+        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .sources, .settings, .about])
     }
 
     private func refreshCurrentTab() {
@@ -16024,7 +16035,6 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             applyActivityFilter()
         case .git:      gitPageController?.reload()
         case .skills:   skillsPageController?.reload()
-        case .db:       dbPageController?.reload()
         case .sources:  reloadSourcesView()
         case .settings: reloadSettingsView()
         case .about:    aboutPageController?.reload()
@@ -16036,7 +16046,6 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         navButtons[.projects]?.setTitle(L10n.t("Projects", "Projets"))
         navButtons[.activity]?.setTitle(L10n.t("Activity", "Activité"))
         navButtons[.skills]?.setTitle(L10n.t("Skills", "Compétences"))
-        navButtons[.db]?.setTitle(L10n.t("Database", "Base de données"))
         navButtons[.sources]?.setTitle(L10n.t("Trusted Apps", "Apps autorisées"))
         navButtons[.settings]?.setTitle(L10n.t("Settings", "Réglages"))
         activityTitleLabel?.stringValue = L10n.t("Recent Activity", "Activité récente")
@@ -17098,7 +17107,6 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         case "SHORT":  return "✓ @@shortcut: \(action.target)"
         case "API":    return "✓ @@\(action.kind): \(action.target)"
         case "WS":     return "✓ @@ws: \(action.target)"
-        case "DB":     return "✓ @@\(action.kind): \(action.target)"
         case "PLAN":   return "✓ @@\(action.kind): \(action.target)"
         case "RESTORE": return "✓ @@restore: \(action.target)"
         case "ERROR":  return L10n.t("✖ Couldn't complete \(action.target): \(action.detail)", "✖ Échec pour \(action.target) : \(action.detail)")
