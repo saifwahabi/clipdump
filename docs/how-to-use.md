@@ -133,7 +133,7 @@ All integrations spin up only when called (**0% background RAM/CPU**). All reads
 - `## @@reminders-done: <query>` / `## @@reminders-undo: <query>` / `## @@reminders-delete: <query>`.
 
 ### Focus / Pomodoro Timers (Clip Dump Built-In)
-- `## @@timer-start: <duration> [| <label>]` — Accepts `25m`, `1h30m`, `90s`, `05:00`, or bare minutes. Fires a native macOS notification with Clip Dump's icon + chime when finished and persists across restarts in `timers.json`. *(Note: macOS Clock.app has no public API or AppleScript dictionary; use `@@shortcut` if you specifically want a Clock.app Shortcut.)*
+- `## @@timer-start: <duration> [| <label>]` — Accepts `25m`, `1h30m`, `90s`, `05:00`, or bare minutes. Fires a native macOS notification with Clip Dump's icon + chime when finished and persists across restarts in `~/Library/Application Support/ClipDump/timers.json`. Inspect active timers via `## @@timer-list` or the Activity tab. *(Note: macOS Clock.app has no public API or AppleScript dictionary; use `@@shortcut` if you specifically want a Clock.app Shortcut.)*
 - `## @@timer-list` — List active & paused timers with remaining time.
 - `## @@timer-pause: <id_or_label|all>` · `## @@timer-resume: <id_or_label|all>`
 - `## @@timer-edit: <id_or_label> | <+5m|-2m|new_duration> [| <new_label>]`
@@ -161,8 +161,29 @@ All integrations spin up only when called (**0% background RAM/CPU**). All reads
 
 ---
 
-## 8. Safety & Permissions
+## 8. API, WebSocket & Keychain Secret Vault
+
+Test REST/HTTP APIs, JWTs, and WebSockets directly from AI responses — with raw secrets kept inside the macOS Keychain so the AI **never** sees them.
+
+- **Add Keys:** Open **Clip Dump → Settings → API Secrets (Keychain Vault)** and save keys like `TEST_JWT` or `OPENAI_KEY`. Values are stored encrypted in macOS Keychain (`com.local.clip-dump.api-secrets`), substituted in memory only, hidden from confirmation previews/logs, and automatically scrubbed from responses as `[REDACTED:NAME]`.
+- `## @@api-secrets` *(aliases: `secrets`, `secret-list`)* — Lists stored Keychain key **names only** (never values).
+- `## @@api: <METHOD> <URL> [#confirm]` *(aliases: `http`, `rest`, `fetch-api`)* — Supports `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, and `OPTIONS` (defaults to `GET` if omitted; mutating methods always prompt for confirmation). Optional body directives: `header Name: Value`, `query k=v`, `timeout: 20`, and `body:` (JSON/text). Reference secrets with `{{secret:NAME}}`. Responses merge into `# CONTEXT BUNDLE` (pretty JSON, capped at 32 KB).
+- `## @@ws: <ws://|wss://URL> [#confirm]` *(alias: `websocket`)* — One-shot WebSocket session (optional `header ...`, `timeout: 5`, `expect: 1`, and `send:` / message body). Sends, collects incoming messages until `expect` or `timeout` (max 15s), disconnects cleanly, scrubs secrets, and returns the transcript to `# CONTEXT BUNDLE`.
+
+```markdown
+## @@api: POST https://api.example.com/v1/items
+header Authorization: Bearer {{secret:TEST_JWT}}
+header Content-Type: application/json
+query dryRun=true
+body:
+{"name": "demo"}
+```
+
+---
+
+## 9. Safety & Permissions
 
 - **Security Modes (Per Project):** `Ask me every time` (default safest), `Allowlist Only`, or `Run automatically` (still blocks catastrophic `rm -rf /`, `mkfs`, `dd` patterns).
 - **Atomic Restore & Git Checkpoints:** Every file overwrite/delete writes an undo snapshot before touching disk; optional per-turn Git commits stage only the files changed in that AI turn.
 - **Permissions:** Grant Calendar, Reminders, Contacts, and Automation (`Mail`, `Messages`, `Terminal`) once when prompted.
+- **Terminal Command (`clipdump`):** `./install` installs the `clipdump` command in your `PATH` pointing to `/Applications/ClipDump.app/Contents/MacOS/ClipDump --cli`. You can also reinstall or remove it anytime in **Settings → Terminal Command** or the menu bar.

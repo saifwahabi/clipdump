@@ -22,7 +22,7 @@ pkill -x ClipDump 2>/dev/null; rm -rf /Applications/ClipDump.app ~/Applications/
 
 ## Documentation
 
-- **[How-To Guide & Full Command + Color Reference](docs/how-to-use.md)** — Every `@@` command, AI state colors, shortcuts, Plan rich UI blocks, and macOS permissions explained.
+- **[How-To Guide & Full Command + Color Reference](docs/how-to-use.md)** — Every `@@` command (including `@@api`, `@@ws`, and Keychain secrets), AI state colors, shortcuts, Plan rich UI blocks, and macOS permissions explained.
 - **[System Instruction Master Prompt](docs/master-prompt.md)** — Copy-paste directly into Google AI Studio, Claude Projects, or ChatGPT Custom Instructions.
 
 ## License
