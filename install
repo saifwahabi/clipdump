@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Clip Dump — Fast DMG Installer (`./install`)
-#   1. Builds `build/ClipDump.dmg` (signed with `clipdump` if present in Keychain, else ad-hoc `-`)
-#   2. Opens `ClipDump.dmg` containing `ClipDump.app` + `Install CLI.command`
-#   3. Run `./cleanup` afterwards to unmount the DMG and delete the DMG + repo folder
+# Clip Dump — Direct Local Installer (`./install`)
+#   1. Compiles ClipDump.app
+#   2. Installs /Applications/ClipDump.app (or ~/Applications/ClipDump.app)
+#   3. Clears quarantine (xattr) and registers with LaunchServices
+#   4. Installs the `clipdump` CLI command in PATH (wrapping ClipDump.app --cli)
+#   5. Leaves repo intact — run `./cleanup` afterwards to delete the repo folder
 
 main() {
     local SWIFT_OPT="${SWIFT_OPT:--O}"
@@ -26,7 +28,7 @@ main() {
         exit 1
     fi
 
-    for tool in swiftc hdiutil; do
+    for tool in swiftc ditto; do
         if ! command -v "$tool" >/dev/null 2>&1; then
             echo "✖ Missing '$tool'. Install Xcode Command Line Tools first: xcode-select --install" >&2
             exit 1
@@ -36,39 +38,84 @@ main() {
     local ROOT_DIR
     ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-    if [[ ! -f "$ROOT_DIR/scripts/clipdump.swift" || ! -f "$ROOT_DIR/scripts/life.swift" || ! -f "$ROOT_DIR/scripts/build-app.sh" || ! -f "$ROOT_DIR/scripts/build-dmg.sh" ]]; then
+    if [[ ! -f "$ROOT_DIR/scripts/clipdump.swift" || ! -f "$ROOT_DIR/scripts/life.swift" || ! -f "$ROOT_DIR/scripts/build-app.sh" ]]; then
         echo "✖ Run ./install from inside the Clip Dump repository folder." >&2
         exit 1
     fi
 
-    local CODESIGN_IDENTITY="${CODESIGN_IDENTITY:-clipdump}"
-    local DMG_ZLIB_LEVEL="${DMG_ZLIB_LEVEL:-1}"
-
-    chmod +x "$ROOT_DIR/scripts/build-app.sh" "$ROOT_DIR/scripts/build-dmg.sh"
+    chmod +x "$ROOT_DIR/scripts/build-app.sh"
     if [[ -f "$ROOT_DIR/cleanup" ]]; then
         chmod +x "$ROOT_DIR/cleanup"
     fi
 
-    echo "▸ Building ClipDump.dmg..."
-    CODESIGN_IDENTITY="$CODESIGN_IDENTITY" \
+    echo "▸ Compiling ClipDump.app..."
+    SKIP_CLI_LINK=1 \
     SWIFT_OPT="$SWIFT_OPT" \
-    DMG_ZLIB_LEVEL="$DMG_ZLIB_LEVEL" \
-    "$ROOT_DIR/scripts/build-dmg.sh"
+    "$ROOT_DIR/scripts/build-app.sh"
 
-    local DMG_FINAL="$ROOT_DIR/build/ClipDump.dmg"
-    if [[ ! -f "$DMG_FINAL" ]]; then
-        echo "✖ Build failed: $DMG_FINAL missing." >&2
+    local BUILT_APP="$ROOT_DIR/build/ClipDump.app"
+    if [[ ! -d "$BUILT_APP" ]]; then
+        echo "✖ Build failed: $BUILT_APP missing." >&2
         exit 1
     fi
 
-    echo "▸ Opening $DMG_FINAL..."
-    open "$DMG_FINAL"
+    # Stop any running instance before replacing installed app
+    pkill -x "ClipDump" >/dev/null 2>&1 || true
+    pkill -x "clipdump" >/dev/null 2>&1 || true
+    sleep 0.3
+
+    # 1. Install ClipDump.app directly into Applications
+    local INSTALL_APP
+    if [[ -w "/Applications" ]]; then
+        INSTALL_APP="/Applications/ClipDump.app"
+    else
+        mkdir -p "$HOME/Applications"
+        INSTALL_APP="$HOME/Applications/ClipDump.app"
+    fi
+
+    echo "▸ Installing app -> $INSTALL_APP"
+    rm -rf "$INSTALL_APP"
+    ditto "$BUILT_APP" "$INSTALL_APP"
+
+    echo "▸ Clearing quarantine & registering app..."
+    xattr -dr com.apple.quarantine "$INSTALL_APP" >/dev/null 2>&1 || true
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALL_APP" >/dev/null 2>&1 || true
+
+    # 2. Install `clipdump` CLI launcher in PATH (uses ClipDump.app --cli so permissions stay unified)
+    local CLI_DIR
+    if [[ -d "/opt/homebrew/bin" && -w "/opt/homebrew/bin" ]]; then
+        CLI_DIR="/opt/homebrew/bin"
+    elif [[ -d "/usr/local/bin" && -w "/usr/local/bin" ]]; then
+        CLI_DIR="/usr/local/bin"
+    else
+        CLI_DIR="$HOME/.local/bin"
+        mkdir -p "$CLI_DIR"
+    fi
+
+    local CLI_TARGET="$CLI_DIR/clipdump"
+    echo "▸ Installing CLI command -> $CLI_TARGET"
+    rm -f "$CLI_TARGET"
+    cat > "$CLI_TARGET" <<EOF
+#!/usr/bin/env bash
+exec "$INSTALL_APP/Contents/MacOS/ClipDump" --cli "\$@"
+EOF
+    chmod +x "$CLI_TARGET"
+
+    if [[ "$CLI_DIR" == "$HOME/.local/bin" ]] && [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
+        local ZSHRC="$HOME/.zshrc"
+        if [[ ! -f "$ZSHRC" ]] || ! grep -q '\.local/bin' "$ZSHRC"; then
+            printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$ZSHRC"
+            echo "▸ Added ~/.local/bin to ~/.zshrc (restart Terminal or run: source ~/.zshrc)"
+        fi
+    fi
 
     echo ""
-    echo "✅ ClipDump.dmg is ready!"
-    echo "   1. Drag ClipDump into Applications"
-    echo "   2. Open ClipDump once (automatically installs \`clipdump\` in PATH, like VS Code)"
-    echo "   3. Run: ./cleanup"
+    echo "✅ Clip Dump installed!"
+    echo "   App:     $INSTALL_APP"
+    echo "   CLI:     $CLI_TARGET"
+    echo "   Open:    open \"$INSTALL_APP\""
+    echo "   Run CLI: clipdump"
+    echo "   Cleanup: ./cleanup   (removes this repo folder)"
 }
 
 main "$@"

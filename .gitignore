@@ -1,0 +1,7 @@
+build/
+bin/
+clipdump
+router
+.clipboard-router/
+docs/dump/
+.DS_Store

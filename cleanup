@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Clip Dump — Post-Install Cleanup (`./cleanup`)
-# Unmounts `Install Clip Dump` (if mounted) and deletes the DMG + repo folder.
+# Removes the downloaded Clip Dump repository folder after installation.
 
 main() {
     if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -20,7 +20,6 @@ main() {
 
     local MOUNT_POINT="/Volumes/Install Clip Dump"
     if [[ -d "$MOUNT_POINT" ]]; then
-        echo "▸ Ejecting mounted installer volume: $MOUNT_POINT"
         hdiutil detach "$MOUNT_POINT" >/dev/null 2>&1 || hdiutil detach "$MOUNT_POINT" -force >/dev/null 2>&1 || true
     fi
 
@@ -30,7 +29,7 @@ main() {
         exit 0
     fi
 
-    echo "▸ Removing ClipDump.dmg and repository folder: $ROOT_DIR"
+    echo "▸ Removing repository folder: $ROOT_DIR"
     rm -rf "$ROOT_DIR"
     echo "✅ Cleanup complete!"
 }

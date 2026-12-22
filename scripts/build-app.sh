@@ -279,24 +279,7 @@ PLIST
 
 echo "▸ Signing & registering $BUNDLE_NAME"
 xattr -cr "$APP_DIR" >/dev/null 2>&1 || true
-DESIRED_IDENTITY="${CODESIGN_IDENTITY:-clipdump}"
-if [[ "$DESIRED_IDENTITY" != "-" ]]; then
-    if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"$DESIRED_IDENTITY\""; then
-        CODESIGN_IDENTITY="$DESIRED_IDENTITY"
-        echo "   Code signing identity: $CODESIGN_IDENTITY"
-    else
-        echo "   Identity '$DESIRED_IDENTITY' not found in Keychain; using ad-hoc ('-')."
-        echo "   Tip: Create a 'Code Signing' certificate named '$DESIRED_IDENTITY' in Keychain Access to preserve permissions across rebuilds."
-        CODESIGN_IDENTITY="-"
-    fi
-else
-    CODESIGN_IDENTITY="-"
-fi
-
-if ! codesign --force --deep --sign "$CODESIGN_IDENTITY" "$APP_DIR" >/dev/null 2>&1; then
-    echo "   Fallback: signing ad-hoc ('-')"
-    codesign --force --deep --sign - "$APP_DIR"
-fi
+codesign --force --deep --sign - "$APP_DIR"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_DIR" >/dev/null 2>&1 || true
 
 if [[ "${SKIP_CLI_LINK:-0}" != "1" ]]; then
