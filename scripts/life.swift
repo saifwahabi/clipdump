@@ -23,7 +23,7 @@ let lifeAllKinds: Set<String> = lifeReadKinds.union([
     "reminders-add", "reminders-edit", "reminders-move", "reminders-done", "reminders-undo", "reminders-delete",
     "timer-start", "timer-pause", "timer-resume", "timer-edit", "timer-stop",
     "mail-draft", "mail-reply", "mail-send", "mail-mark", "mail-move", "mail-delete",
-    "contacts-add",
+    "contacts-add", "contacts-edit", "contacts-delete",
     "messages-draft", "messages-send", "open", "reveal", "app-open", "maps", "maps-route", "web-search", "shortcut"
 ])
 
@@ -1401,6 +1401,164 @@ enum NativeLifeBridge {
         }
     }
 
+    static func contactsEdit(query: String, body: String, dryRun: Bool, allowInteractive: Bool) -> (ok: Bool, detail: String, error: String) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return (false, "", "contacts-edit requires `<name>` with `key: value` lines below (email:, phone:, name:, first:, last:, nickname:, company:, set email:, set phone:)") }
+        let kvLines = body
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && $0.contains(":") }
+        guard !kvLines.isEmpty else { return (false, "", "contacts-edit requires `key: value` lines below (e.g. `email: user@example.com`, `phone: +216...`, `company: Acme`)") }
+        let store = CNContactStore()
+        guard requestContactsAccess(store) else {
+            return (false, "", "Contacts access denied - grant permission in System Settings > Privacy & Security > Contacts.")
+        }
+        let keys: [CNKeyDescriptor] = [
+            CNContactIdentifierKey as CNKeyDescriptor,
+            CNContactGivenNameKey as CNKeyDescriptor,
+            CNContactFamilyNameKey as CNKeyDescriptor,
+            CNContactNicknameKey as CNKeyDescriptor,
+            CNContactOrganizationNameKey as CNKeyDescriptor,
+            CNContactEmailAddressesKey as CNKeyDescriptor,
+            CNContactPhoneNumbersKey as CNKeyDescriptor
+        ]
+        let predicate = CNContact.predicateForContacts(matchingName: q)
+        let matches = (try? store.unifiedContacts(matching: predicate, keysToFetch: keys)) ?? []
+        guard !matches.isEmpty else { return (false, "", "no contact matched '\(q)'") }
+        let target = matches.first(where: {
+            let full = [$0.givenName, $0.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+            return full.caseInsensitiveCompare(q) == .orderedSame || $0.nickname.caseInsensitiveCompare(q) == .orderedSame
+        }) ?? matches[0]
+        guard let mutable = target.mutableCopy() as? CNMutableContact else {
+            return (false, "", "failed to prepare contact for editing")
+        }
+        let currentFull = [target.givenName, target.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+        let display = currentFull.isEmpty ? (target.nickname.isEmpty ? q : target.nickname) : currentFull
+        var changes: [String] = []
+        for line in kvLines {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            guard !val.isEmpty else { continue }
+            switch key {
+            case "name", "full name", "fullname", "nom":
+                let parts = val.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+                mutable.givenName = parts.first ?? val
+                mutable.familyName = parts.count > 1 ? parts.dropFirst().joined(separator: " ") : ""
+                changes.append("name -> \(val)")
+            case "first", "first name", "given", "prenom", "prénom":
+                mutable.givenName = val
+                changes.append("first -> \(val)")
+            case "last", "last name", "family":
+                mutable.familyName = val
+                changes.append("last -> \(val)")
+            case "nickname", "surnom":
+                mutable.nickname = val
+                changes.append("nickname -> \(val)")
+            case "company", "org", "organization", "societe", "société":
+                mutable.organizationName = val
+                changes.append("company -> \(val)")
+            case "email", "mail", "add email", "e-mail":
+                let exists = mutable.emailAddresses.contains { ($0.value as String).caseInsensitiveCompare(val) == .orderedSame }
+                if !exists {
+                    mutable.emailAddresses.append(CNLabeledValue(label: CNLabelHome, value: val as NSString))
+                    changes.append("add email -> \(val)")
+                }
+            case "set email", "replace email":
+                mutable.emailAddresses = [CNLabeledValue(label: CNLabelHome, value: val as NSString)]
+                changes.append("set email -> \(val)")
+            case "phone", "tel", "add phone", "tél":
+                let digits = val.filter { $0.isNumber }
+                let exists = mutable.phoneNumbers.contains {
+                    $0.value.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == val ||
+                    (!digits.isEmpty && $0.value.stringValue.filter { $0.isNumber } == digits)
+                }
+                if !exists {
+                    mutable.phoneNumbers.append(CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: val)))
+                    changes.append("add phone -> \(val)")
+                }
+            case "set phone", "replace phone":
+                mutable.phoneNumbers = [CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: val))]
+                changes.append("set phone -> \(val)")
+            default:
+                return (false, "", "unknown contacts-edit key '\(key)' (use email:, set email:, phone:, set phone:, name:, first:, last:, nickname:, company:)")
+            }
+        }
+        guard !changes.isEmpty else { return (false, "", "no new changes to apply for '\(display)' (values may already exist)") }
+        if dryRun { return (true, "dry-run edit \(display): \(changes.joined(separator: ", "))", "") }
+        var previewLines = ["Contact: \(display)"]
+        if matches.count > 1 {
+            previewLines.append("Warning: \(matches.count) contacts matched '\(q)'; updating '\(display)'.")
+        }
+        previewLines.append(contentsOf: changes.map { "• \($0)" })
+        guard confirmWithScrollablePreview(
+            title: L10n.t("Update Contact?", "Modifier ce contact ?"),
+            subtitle: L10n.t("Updates this card in Apple Contacts.", "Met à jour cette fiche dans Contacts."),
+            body: previewLines.joined(separator: "\n"),
+            confirmLabel: L10n.t("Save Changes", "Enregistrer"), allowInteractive: allowInteractive, isWarning: false
+        ) else { return (false, "", "cancelled by user") }
+        let saveReq = CNSaveRequest()
+        saveReq.update(mutable)
+        do {
+            try store.execute(saveReq)
+            return (true, "\(display) (\(changes.joined(separator: ", ")))", "")
+        } catch {
+            return (false, "", "failed to update contact: \(error.localizedDescription)")
+        }
+    }
+
+    static func contactsDelete(query: String, dryRun: Bool, allowInteractive: Bool) -> (ok: Bool, detail: String, error: String) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return (false, "", "contacts-delete requires `<name>`") }
+        let store = CNContactStore()
+        guard requestContactsAccess(store) else {
+            return (false, "", "Contacts access denied - grant permission in System Settings > Privacy & Security > Contacts.")
+        }
+        let keys: [CNKeyDescriptor] = [
+            CNContactIdentifierKey as CNKeyDescriptor,
+            CNContactGivenNameKey as CNKeyDescriptor,
+            CNContactFamilyNameKey as CNKeyDescriptor,
+            CNContactNicknameKey as CNKeyDescriptor,
+            CNContactEmailAddressesKey as CNKeyDescriptor,
+            CNContactPhoneNumbersKey as CNKeyDescriptor
+        ]
+        let predicate = CNContact.predicateForContacts(matchingName: q)
+        let matches = (try? store.unifiedContacts(matching: predicate, keysToFetch: keys)) ?? []
+        guard !matches.isEmpty else { return (false, "", "no contact matched '\(q)'") }
+        let target = matches.first(where: {
+            let full = [$0.givenName, $0.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+            return full.caseInsensitiveCompare(q) == .orderedSame || $0.nickname.caseInsensitiveCompare(q) == .orderedSame
+        }) ?? matches[0]
+        let currentFull = [target.givenName, target.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+        let display = currentFull.isEmpty ? (target.nickname.isEmpty ? q : target.nickname) : currentFull
+        if dryRun { return (true, "dry-run delete contact: \(display)", "") }
+        let phones = target.phoneNumbers.map { $0.value.stringValue }
+        let emails = target.emailAddresses.map { $0.value as String }
+        var previewLines = ["Name: \(display)"]
+        if !phones.isEmpty { previewLines.append("Phone: \(phones.joined(separator: ", "))") }
+        if !emails.isEmpty { previewLines.append("Email: \(emails.joined(separator: ", "))") }
+        if matches.count > 1 {
+            previewLines.append("Warning: \(matches.count) contacts matched '\(q)'; deleting only '\(display)'.")
+        }
+        guard confirmWithScrollablePreview(
+            title: L10n.t("Delete Contact?", "Supprimer ce contact ?"),
+            subtitle: L10n.t("Removes this card from Apple Contacts.", "Supprime définitivement cette fiche de Contacts."),
+            body: previewLines.joined(separator: "\n"),
+            confirmLabel: L10n.t("Delete", "Supprimer"), allowInteractive: allowInteractive, isWarning: true
+        ) else { return (false, "", "cancelled by user") }
+        guard let mutable = target.mutableCopy() as? CNMutableContact else {
+            return (false, "", "failed to prepare contact for deletion")
+        }
+        let saveReq = CNSaveRequest()
+        saveReq.delete(mutable)
+        do {
+            try store.execute(saveReq)
+            return (true, "deleted \(display)", "")
+        } catch {
+            return (false, "", "failed to delete contact: \(error.localizedDescription)")
+        }
+    }
+
     // --- MESSAGES (Messages.app + optional read-only chat.db) ---
 
     private static func resolveMessageRecipient(_ raw: String) -> (handle: String, displayName: String) {
@@ -1913,6 +2071,18 @@ func handleLifeFrame(_ ctx: FrameContext, allowInteractivePrompt: Bool) -> Frame
         guard res.ok else { logActionErr(index: ctx.index, digest: ctx.digest, msg: res.error); return FrameOutcome(ok: false, badge: "ERROR", target: ctx.kind, detail: res.error) }
         logActionOk(badge: "CONT", target: res.detail, detail: "added")
         return FrameOutcome(ok: true, badge: "CONT", target: res.detail, detail: "added")
+
+    case "contacts-edit":
+        let res = NativeLifeBridge.contactsEdit(query: spec, body: ctx.body, dryRun: ctx.dryRun, allowInteractive: allowInteractivePrompt)
+        guard res.ok else { logActionErr(index: ctx.index, digest: ctx.digest, msg: res.error); return FrameOutcome(ok: false, badge: "ERROR", target: ctx.kind, detail: res.error) }
+        logActionOk(badge: "CONT", target: res.detail, detail: "updated")
+        return FrameOutcome(ok: true, badge: "CONT", target: res.detail, detail: "updated")
+
+    case "contacts-delete":
+        let res = NativeLifeBridge.contactsDelete(query: spec, dryRun: ctx.dryRun, allowInteractive: allowInteractivePrompt)
+        guard res.ok else { logActionErr(index: ctx.index, digest: ctx.digest, msg: res.error); return FrameOutcome(ok: false, badge: "ERROR", target: ctx.kind, detail: res.error) }
+        logActionOk(badge: "CONT", target: res.detail, detail: "deleted")
+        return FrameOutcome(ok: true, badge: "CONT", target: res.detail, detail: "deleted")
 
     case "messages-draft":
         let res = NativeLifeBridge.messagesDraft(target: spec, body: ctx.body, dryRun: ctx.dryRun)
