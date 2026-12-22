@@ -3107,7 +3107,7 @@ final class SkillStore {
             - **Calendrier :** `@@calendar-list`, `@@calendar-read[: today|tomorrow|7d|YYYY-MM-DD]`, `@@calendar-find: <texte>`, `@@calendar-free[: today|tomorrow|7d|YYYY-MM-DD | min_min | HH:mm-HH:mm]`, `@@calendar-add: <Titre> | <YYYY-MM-DD HH:mm> [| min] [| cal] [| lieu]`, `@@calendar-edit`, `@@calendar-move`, `@@calendar-delete`
             - **Rappels :** `@@reminders-lists`, `@@reminders-read[: all|today|tomorrow|overdue|completed|<liste>]`, `@@reminders-find: <texte>`, `@@reminders-add: <Titre> [| échéance] [| liste] [| low|med|high]`, `@@reminders-edit`, `@@reminders-move`, `@@reminders-done`, `@@reminders-undo`, `@@reminders-delete`
             - **Minuteurs :** `@@timer-start: <25m|1h30m|90s> [| label]`, `@@timer-list`, `@@timer-pause`, `@@timer-resume`, `@@timer-edit: <id> | <+5m|durée>`, `@@timer-stop`
-            - **Mail & Messages :** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <à> | <sujet>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <nom>`, `@@messages-draft: <nom|tél>`, `@@messages-send: <nom|tél>`, `@@messages-read`, `@@messages-find`
+            - **Mail & Messages :** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <à> | <sujet>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <nom|all>`, `@@contacts-add: <Nom> [| tél] [| email] [| société]`, `@@messages-draft: <nom|tél>`, `@@messages-send: <nom|tél>`, `@@messages-read`, `@@messages-find`
             - **Navigation & Raccourcis :** `@@open: <url> [| App]`, `@@reveal: <chemin>`, `@@app-open: <App>`, `@@maps: <lieu>`, `@@maps-route: <de> -> <à> [| transit|walk|drive]`, `@@web-search: <requête> [#google|#youtube|#maps|#github]`, `@@shortcut: <Nom>`
             - **API & WebSocket :** `@@api-secrets` (noms Keychain uniquement), `@@api: <METHOD> <url> [#confirm]` (lignes `header`/`query`/`timeout:`/`body:`, `POST`/`PUT`/`PATCH`/`DELETE` confirmés, secrets `{{secret:NAME}}` masqués en `[REDACTED:NAME]`), `@@ws: <ws://|wss://url>` (`header`/`timeout:`/`expect:`/`send:`)
 
@@ -3141,7 +3141,7 @@ final class SkillStore {
             - **Calendar:** `@@calendar-list`, `@@calendar-read[: today|tomorrow|7d|YYYY-MM-DD|A..B]`, `@@calendar-find: <q> [| range]`, `@@calendar-free[: today|tomorrow|7d|YYYY-MM-DD | min_min | HH:mm-HH:mm]`, `@@calendar-add: <Title> | <YYYY-MM-DD HH:mm> [| min] [| cal] [| loc]`, `@@calendar-edit` (`key: value` body), `@@calendar-move: <q> | <new_start>`, `@@calendar-delete`
             - **Reminders:** `@@reminders-lists`, `@@reminders-read[: all|today|tomorrow|overdue|completed|<list>]`, `@@reminders-find: <q> [#all]`, `@@reminders-add: <Title> [| due] [| list] [| low|med|high]`, `@@reminders-edit`, `@@reminders-move: <q> -> <list>`, `@@reminders-done`, `@@reminders-undo`, `@@reminders-delete`
             - **Timers:** `@@timer-start: <25m|1h30m|90s> [| label]`, `@@timer-list`, `@@timer-pause`, `@@timer-resume`, `@@timer-edit: <id> | <+5m|dur>`, `@@timer-stop`
-            - **Mail & Messages:** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <to_or_name> | <subject>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <name>`, `@@messages-draft: <name_or_phone>`, `@@messages-send`, `@@messages-read`, `@@messages-find`
+            - **Mail & Messages:** `@@mail-read[: count|unread|flagged]`, `@@mail-find`, `@@mail-open`, `@@mail-draft: <to_or_name> | <subject>`, `@@mail-reply`, `@@mail-send`, `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find: <name|all>`, `@@contacts-add: <Full Name> [| phone] [| email] [| company]`, `@@messages-draft: <name_or_phone>`, `@@messages-send`, `@@messages-read`, `@@messages-find`
             - **Navigation & Shortcuts:** `@@open: <url> [| App]`, `@@reveal: <path>`, `@@app-open: <App>`, `@@maps: <place> [#apple]`, `@@maps-route: <from> -> <to> [| transit|walk|drive] [#apple]`, `@@web-search: <q> [#google|#youtube|#maps|#github|#perplexity]`, `@@shortcut: <Name>`
             - **API & WebSocket:** `@@api-secrets` (Keychain key names only), `@@api: <METHOD> <url> [#confirm]` (`header`/`query`/`timeout:`/`body:` lines; `POST`/`PUT`/`PATCH`/`DELETE` confirm first; `{{secret:NAME}}` substituted in memory and scrubbed as `[REDACTED:NAME]`), `@@ws: <ws://|wss://url>` (`header`/`timeout:`/`expect:`/`send:`)
 
@@ -3513,6 +3513,8 @@ func canonicalActionKind(_ rawKind: String) -> String {
         return "mail-delete"
     case "contacts-find", "contact-find", "contact", "contacts", "contact-chercher":
         return "contacts-find"
+    case "contacts-add", "contact-add", "contact-create", "contacts-create", "contact-ajouter":
+        return "contacts-add"
     case "messages-draft", "message-draft", "msg-draft", "sms-draft", "imessage-draft", "message-brouillon":
         return "messages-draft"
     case "messages-send", "message-send", "msg-send", "sms-send", "imessage-send", "message-envoyer":
@@ -15356,7 +15358,7 @@ final class AboutPageController: NSObject {
             ),
             (
                 L10n.t("Mail, Contacts & Messages", "Mail, Contacts & Messages"),
-                L10n.t("`@@mail-read`, `@@mail-find`, `@@mail-open`, `@@mail-draft`, `@@mail-reply`, `@@mail-send` (always confirms), `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find`, `@@messages-draft`, `@@messages-send`, `@@messages-read`, `@@messages-find`.", "`@@mail-*`, `@@contacts-find`, `@@messages-draft/send/read/find`."),
+                L10n.t("`@@mail-read`, `@@mail-find`, `@@mail-open`, `@@mail-draft`, `@@mail-reply`, `@@mail-send` (always confirms), `@@mail-mark`, `@@mail-move`, `@@mail-delete`, `@@contacts-find` (`<name|all>`), `@@contacts-add`, `@@messages-draft`, `@@messages-send`, `@@messages-read`, `@@messages-find`.", "`@@mail-*`, `@@contacts-find/add`, `@@messages-draft/send/read/find`."),
                 "## @@contacts-find: Mom"
             ),
             (

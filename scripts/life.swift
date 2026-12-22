@@ -23,6 +23,7 @@ let lifeAllKinds: Set<String> = lifeReadKinds.union([
     "reminders-add", "reminders-edit", "reminders-move", "reminders-done", "reminders-undo", "reminders-delete",
     "timer-start", "timer-pause", "timer-resume", "timer-edit", "timer-stop",
     "mail-draft", "mail-reply", "mail-send", "mail-mark", "mail-move", "mail-delete",
+    "contacts-add",
     "messages-draft", "messages-send", "open", "reveal", "app-open", "maps", "maps-route", "web-search", "shortcut"
 ])
 
@@ -1072,9 +1073,9 @@ enum NativeLifeBridge {
                 set dt to date received of m as string
                 set flg to ""
                 if flagged status of m is true then set flg to " [FLAG]"
-                set rd to ""
-                if read status of m is false then set rd to " [UNREAD]"
-                set out to out & "- **" & subj & "**" & rd & flg & " | " & snd & " | " & dt & linefeed
+                set unreadTag to ""
+                if read status of m is false then set unreadTag to " [UNREAD]"
+                set out to out & "- **" & subj & "**" & unreadTag & flg & " | " & snd & " | " & dt & linefeed
             end repeat
             return out
         end tell
@@ -1297,12 +1298,41 @@ enum NativeLifeBridge {
 
     static func contactsFind(query: String) -> (ok: Bool, payload: String, summary: String, error: String) {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return (false, "", "", "contacts-find requires `<name>`") }
+        guard !q.isEmpty else { return (false, "", "", "contacts-find requires `<name|all>`") }
         let store = CNContactStore()
         guard requestContactsAccess(store) else {
             return (false, "", "", "Contacts access denied - grant permission in System Settings > Privacy & Security > Contacts.")
         }
-        let hits = resolveContactHandles(query: q)
+        let lower = q.lowercased()
+        let hits: [(name: String, emails: [String], phones: [String])]
+        if lower == "all" || lower == "tous" {
+            let keys: [CNKeyDescriptor] = [
+                CNContactGivenNameKey as CNKeyDescriptor,
+                CNContactFamilyNameKey as CNKeyDescriptor,
+                CNContactNicknameKey as CNKeyDescriptor,
+                CNContactEmailAddressesKey as CNKeyDescriptor,
+                CNContactPhoneNumbersKey as CNKeyDescriptor
+            ]
+            let req = CNContactFetchRequest(keysToFetch: keys)
+            req.sortOrder = .userDefault
+            var collected: [(name: String, emails: [String], phones: [String])] = []
+            do {
+                try store.enumerateContacts(with: req) { c, stop in
+                    let full = [c.givenName, c.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+                    let display = full.isEmpty ? c.nickname : full
+                    guard !display.isEmpty else { return }
+                    let emails = c.emailAddresses.map { $0.value as String }
+                    let phones = c.phoneNumbers.map { $0.value.stringValue }
+                    collected.append((display, emails, phones))
+                    if collected.count >= 100 { stop.pointee = true }
+                }
+            } catch {
+                return (false, "", "", "Contacts list failed: \(error.localizedDescription)")
+            }
+            hits = collected.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        } else {
+            hits = resolveContactHandles(query: q)
+        }
         let lines = hits.map { h in
             var bits: [String] = []
             if !h.phones.isEmpty { bits.append("phone: \(h.phones.joined(separator: ", "))") }
@@ -1311,6 +1341,64 @@ enum NativeLifeBridge {
         }
         let body = lines.isEmpty ? "(no contacts matched '\(q)')" : lines.joined(separator: "\n")
         return (true, "# CONTACTS: `\(q)` (\(hits.count))\nSource: dump-src\n\n\(body)", "\(hits.count) contact(s)", "")
+    }
+
+    static func contactsAdd(spec: String, dryRun: Bool, allowInteractive: Bool) -> (ok: Bool, detail: String, error: String) {
+        let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let fullName = parts.first, !fullName.isEmpty else {
+            return (false, "", "contacts-add requires `<Full Name> [| <phone>] [| <email>] [| <company>]`")
+        }
+        var phone = parts.count >= 2 ? parts[1] : ""
+        var email = parts.count >= 3 ? parts[2] : ""
+        let company = parts.count >= 4 ? parts[3] : ""
+        if email.isEmpty && phone.contains("@") {
+            email = phone
+            phone = ""
+        }
+        let nameParts = fullName.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let given = nameParts.first ?? fullName
+        let family = nameParts.count > 1 ? nameParts.dropFirst().joined(separator: " ") : ""
+        if dryRun { return (true, "dry-run add contact: \(fullName)", "") }
+        let store = CNContactStore()
+        guard requestContactsAccess(store) else {
+            return (false, "", "Contacts access denied - grant permission in System Settings > Privacy & Security > Contacts.")
+        }
+        var previewLines = ["Name: \(fullName)"]
+        if !phone.isEmpty { previewLines.append("Phone: \(phone)") }
+        if !email.isEmpty { previewLines.append("Email: \(email)") }
+        if !company.isEmpty { previewLines.append("Company: \(company)") }
+        let existing = resolveContactHandles(query: fullName)
+        if !existing.isEmpty {
+            previewLines.append("Warning: \(existing.count) existing contact(s) already match '\(fullName)'.")
+        }
+        guard confirmWithScrollablePreview(
+            title: L10n.t("Add Contact?", "Ajouter ce contact ?"),
+            subtitle: L10n.t("Creates a new card in Apple Contacts.", "Crée une nouvelle fiche dans Contacts."),
+            body: previewLines.joined(separator: "\n"),
+            confirmLabel: L10n.t("Add Contact", "Ajouter"), allowInteractive: allowInteractive, isWarning: false
+        ) else { return (false, "", "cancelled by user") }
+        let contact = CNMutableContact()
+        contact.givenName = given
+        contact.familyName = family
+        if !company.isEmpty { contact.organizationName = company }
+        if !phone.isEmpty {
+            contact.phoneNumbers = [CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: phone))]
+        }
+        if !email.isEmpty {
+            contact.emailAddresses = [CNLabeledValue(label: CNLabelHome, value: email as NSString)]
+        }
+        let saveReq = CNSaveRequest()
+        saveReq.add(contact, toContainerWithIdentifier: nil)
+        do {
+            try store.execute(saveReq)
+            var bits: [String] = []
+            if !phone.isEmpty { bits.append(phone) }
+            if !email.isEmpty { bits.append(email) }
+            let detail = bits.isEmpty ? fullName : "\(fullName) (\(bits.joined(separator: ", ")))"
+            return (true, detail, "")
+        } catch {
+            return (false, "", "failed to add contact: \(error.localizedDescription)")
+        }
     }
 
     // --- MESSAGES (Messages.app + optional read-only chat.db) ---
@@ -1819,6 +1907,12 @@ func handleLifeFrame(_ ctx: FrameContext, allowInteractivePrompt: Bool) -> Frame
         guard res.ok else { logActionErr(index: ctx.index, digest: ctx.digest, msg: res.error); return FrameOutcome(ok: false, badge: "ERROR", target: ctx.kind, detail: res.error) }
         logActionOk(badge: "CONT", target: res.summary, detail: "copied")
         return FrameOutcome(ok: true, badge: "CONT", target: res.summary, detail: "copied", clipboardOutput: res.payload)
+
+    case "contacts-add":
+        let res = NativeLifeBridge.contactsAdd(spec: spec, dryRun: ctx.dryRun, allowInteractive: allowInteractivePrompt)
+        guard res.ok else { logActionErr(index: ctx.index, digest: ctx.digest, msg: res.error); return FrameOutcome(ok: false, badge: "ERROR", target: ctx.kind, detail: res.error) }
+        logActionOk(badge: "CONT", target: res.detail, detail: "added")
+        return FrameOutcome(ok: true, badge: "CONT", target: res.detail, detail: "added")
 
     case "messages-draft":
         let res = NativeLifeBridge.messagesDraft(target: spec, body: ctx.body, dryRun: ctx.dryRun)
