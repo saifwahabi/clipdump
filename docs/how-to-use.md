@@ -145,10 +145,22 @@ All integrations spin up only when called (**0% background RAM/CPU**). All reads
 - `## @@mail-reply: <subject_or_sender>` *(body below)* — Opens visible reply draft.
 - `## @@mail-send: <to_or_name> | <subject>` *(body below)* — Always shows confirmation preview first.
 - `## @@mail-mark: <query> | read|unread|flag|unflag` · `## @@mail-move: <query> -> <mailbox>` · `## @@mail-delete: <query>`
-- `## @@contacts-find: <name|all>` — Local Apple Contacts lookup (or `all` / `tous` to list up to 100 contacts).
-- `## @@contacts-add: <Full Name> [| <phone>] [| <email>] [| <company>]` — Creates a new Apple Contacts card (always confirms; auto-detects `@` in slot 2).
-- `## @@contacts-edit: <name>` *(body `key: value`)* — Updates an existing card (`email:`, `set email:`, `phone:`, `set phone:`, `name:`, `first:`, `last:`, `nickname:`, `company:`; always confirms).
-- `## @@contacts-delete: <name>` — Removes a card from Apple Contacts (warning confirmation preview).
+- `## @@contacts-find: <name|all>` *(aliases: `contact-find`, `contact`, `contacts`, `contact-chercher`)* — Local Apple Contacts lookup (or `all` / `tous` to list up to 100 contacts alphabetically).
+- `## @@contacts-add: <Full Name> [| <phone>] [| <email>] [| <company>]` *(aliases: `contact-add`, `contact-create`, `contacts-create`, `contact-ajouter`)* — Creates a new Apple Contacts card (always confirms, warns on matching names, auto-detects `@` in slot 2).
+- `## @@contacts-edit: <name>` *(aliases: `contact-edit`, `contacts-update`, `contact-update`, `contact-modifier`; body `key: value`)* — Updates an existing card (`email:`, `set email:`, `phone:`, `set phone:`, `name:`, `first:`, `last:`, `nickname:`, `company:`; always confirms, deduplicates appended phone/email values).
+- `## @@contacts-delete: <name>` *(aliases: `contact-delete`, `contacts-rm`, `contact-rm`, `contact-supprimer`)* — Removes a card from Apple Contacts (warning confirmation preview). *(Note: `contacts-add` / `contacts-edit` skip `CNContact.note` so ad-hoc `./install` builds never hit macOS's restricted Notes entitlement.)*
+
+```markdown
+## @@contacts-find: all
+
+## @@contacts-add: Dali Wahabi | +21629553719 | dali@example.com | Studio
+
+## @@contacts-edit: Dali Wahabi
+name: Dad
+email: daliwahabi18@gmail.com
+
+## @@contacts-delete: Dad
+```
 - `## @@messages-draft: <name_or_phone>` *(body below)* — Resolves contact & opens pre-filled `Messages.app` compose window.
 - `## @@messages-send: <name_or_phone>` *(body below)* — Always confirms exact handle & body before sending.
 - `## @@messages-read[: <count|contact>]` / `## @@messages-find: <query> [| <count>]` — Reads `~/Library/Messages/chat.db` *(requires Full Disk Access in macOS Privacy & Security)*.
