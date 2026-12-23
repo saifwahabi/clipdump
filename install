@@ -42,7 +42,7 @@ main() {
     local ROOT_DIR
     ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-    if [[ ! -f "$ROOT_DIR/scripts/clipdump.swift" || ! -f "$ROOT_DIR/scripts/life.swift" || ! -f "$ROOT_DIR/scripts/devtools.swift" || ! -f "$ROOT_DIR/scripts/build-app.sh" ]]; then
+    if [[ ! -f "$ROOT_DIR/scripts/App/ClipDumpApp.swift" || ! -f "$ROOT_DIR/scripts/actions/ActionRegistry.swift" || ! -f "$ROOT_DIR/scripts/build-app.sh" ]]; then
         echo "✖ Run ./install from inside the Clip Dump repository folder." >&2
         exit 1
     fi
