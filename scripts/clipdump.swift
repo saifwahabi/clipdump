@@ -2605,6 +2605,171 @@ enum TerminalAppChoice: String, Codable {
     }
 }
 
+enum AIPermissionMode: String, Codable, CaseIterable {
+    case allow = "allow"
+    case notify = "notify"
+    case ask = "ask"
+    case block = "block"
+
+    var displayTitle: String {
+        switch self {
+        case .allow:  return L10n.t("Allow", "Autoriser")
+        case .notify: return L10n.t("Notify", "Notifier")
+        case .ask:    return L10n.t("Ask", "Demander")
+        case .block:  return L10n.t("Block", "Bloquer")
+        }
+    }
+}
+
+enum AIPermissionCategory: String, Codable, CaseIterable {
+    case calendarWrite = "calendarWrite"
+    case calendarDelete = "calendarDelete"
+    case remindersWrite = "remindersWrite"
+    case remindersDelete = "remindersDelete"
+    case mailDraft = "mailDraft"
+    case mailDestructive = "mailDestructive"
+    case messagesDraft = "messagesDraft"
+    case messagesSend = "messagesSend"
+    case contacts = "contacts"
+    case linksAndShortcuts = "linksAndShortcuts"
+    case apiAndWs = "apiAndWs"
+
+    var displayTitle: String {
+        switch self {
+        case .calendarWrite:     return L10n.t("Calendar Add / Edit / Move", "Calendrier Ajouter / Modifier")
+        case .calendarDelete:    return L10n.t("Calendar Delete", "Calendrier Supprimer")
+        case .remindersWrite:    return L10n.t("Reminders Add / Edit / Done", "Rappels Ajouter / Modifier")
+        case .remindersDelete:   return L10n.t("Reminders Delete", "Rappels Supprimer")
+        case .mailDraft:         return L10n.t("Mail Drafts / Reply / Mark", "Mail Brouillons / Réponses")
+        case .mailDestructive:   return L10n.t("Mail Send / Move / Delete", "Mail Envoyer / Supprimer")
+        case .messagesDraft:     return L10n.t("Messages Draft", "Messages Brouillons")
+        case .messagesSend:      return L10n.t("Messages Send", "Messages Envoi")
+        case .contacts:          return L10n.t("Contacts Add / Edit / Delete", "Contacts Modifier / Supprimer")
+        case .linksAndShortcuts: return L10n.t("Links & Shortcuts", "Liens et raccourcis")
+        case .apiAndWs:          return L10n.t("API & WebSocket", "API et WebSocket")
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .calendarWrite:     return "@@calendar-add · edit · move"
+        case .calendarDelete:    return "@@calendar-delete"
+        case .remindersWrite:    return "@@reminders-add · edit · move · done · undo"
+        case .remindersDelete:   return "@@reminders-delete"
+        case .mailDraft:         return "@@mail-draft · reply · mark"
+        case .mailDestructive:   return "@@mail-send · move · delete"
+        case .messagesDraft:     return "@@messages-draft"
+        case .messagesSend:      return "@@messages-send"
+        case .contacts:          return "@@contacts-add · edit · delete"
+        case .linksAndShortcuts: return "@@open (http/https) · @@shortcut"
+        case .apiAndWs:          return "@@api (mutating) · @@ws"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .calendarWrite:     return "calendar.badge.plus"
+        case .calendarDelete:    return "calendar.badge.minus"
+        case .remindersWrite:    return "checklist"
+        case .remindersDelete:   return "trash"
+        case .mailDraft:         return "envelope.open"
+        case .mailDestructive:   return "paperplane.fill"
+        case .messagesDraft:     return "message"
+        case .messagesSend:      return "message.badge.filled.fill"
+        case .contacts:          return "person.crop.circle"
+        case .linksAndShortcuts: return "link"
+        case .apiAndWs:          return "network"
+        }
+    }
+
+    var defaultMode: AIPermissionMode {
+        switch self {
+        case .calendarWrite, .remindersWrite:
+            return .notify
+        case .mailDraft, .messagesDraft:
+            return .allow
+        case .calendarDelete, .remindersDelete, .mailDestructive, .messagesSend, .contacts, .linksAndShortcuts, .apiAndWs:
+            return .ask
+        }
+    }
+
+    static func category(forKind kind: String) -> AIPermissionCategory? {
+        switch kind {
+        case "calendar-add", "calendar-edit", "calendar-move": return .calendarWrite
+        case "calendar-delete": return .calendarDelete
+        case "reminders-add", "reminders-edit", "reminders-move", "reminders-done", "reminders-undo": return .remindersWrite
+        case "reminders-delete": return .remindersDelete
+        case "mail-draft", "mail-reply", "mail-mark": return .mailDraft
+        case "mail-send", "mail-move", "mail-delete": return .mailDestructive
+        case "messages-draft": return .messagesDraft
+        case "messages-send": return .messagesSend
+        case "contacts-add", "contacts-edit", "contacts-delete": return .contacts
+        case "open", "shortcut": return .linksAndShortcuts
+        case "api", "ws": return .apiAndWs
+        default: return nil
+        }
+    }
+}
+
+final class BatchPermissionContext {
+    private let lock = NSLock()
+    private var remainingByCategory: [AIPermissionCategory: Int] = [:]
+    private var approvedCategories = Set<AIPermissionCategory>()
+    private var remainingShellCount: Int = 0
+    private var shellApprovedInBatch: Bool = false
+
+    init(frames: [FrameContext]) {
+        for f in frames {
+            if let cat = AIPermissionCategory.category(forKind: f.kind) {
+                remainingByCategory[cat, default: 0] += 1
+            } else if f.kind == "command" || f.kind == "terminal" {
+                remainingShellCount += 1
+            }
+        }
+    }
+
+    func isApprovedInBatch(_ category: AIPermissionCategory) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return approvedCategories.contains(category)
+    }
+
+    func approveBatch(for category: AIPermissionCategory) {
+        lock.lock(); defer { lock.unlock() }
+        approvedCategories.insert(category)
+    }
+
+    func peekRemaining(for category: AIPermissionCategory) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return max(1, remainingByCategory[category] ?? 1)
+    }
+
+    func markConsumed(for category: AIPermissionCategory) {
+        lock.lock(); defer { lock.unlock() }
+        let cur = remainingByCategory[category] ?? 0
+        if cur > 0 { remainingByCategory[category] = cur - 1 }
+    }
+
+    func isShellApprovedInBatch() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return shellApprovedInBatch
+    }
+
+    func approveShellBatch() {
+        lock.lock(); defer { lock.unlock() }
+        shellApprovedInBatch = true
+    }
+
+    func peekShellRemaining() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return max(1, remainingShellCount)
+    }
+
+    func markShellConsumed() {
+        lock.lock(); defer { lock.unlock() }
+        if remainingShellCount > 0 { remainingShellCount -= 1 }
+    }
+}
+
 struct AppSettings: Codable {
     var theme: AppTheme
     var language: AppLanguage
@@ -2618,6 +2783,17 @@ struct AppSettings: Codable {
     var terminalApp: TerminalAppChoice
     var commandTimeoutSeconds: Double
     var gitCheckpointMode: GitCheckpointMode
+    var aiPermissions: [String: AIPermissionMode]
+    var batchConfirmEnabled: Bool
+    var notifyOnAutoActions: Bool
+
+    static func defaultAIPermissionsMap() -> [String: AIPermissionMode] {
+        var map: [String: AIPermissionMode] = [:]
+        for cat in AIPermissionCategory.allCases {
+            map[cat.rawValue] = cat.defaultMode
+        }
+        return map
+    }
 
     static let defaultSettings = AppSettings(
         theme: .light,
@@ -2631,7 +2807,10 @@ struct AppSettings: Codable {
         commandCopyMode: .standalone,
         terminalApp: .auto,
         commandTimeoutSeconds: 30.0,
-        gitCheckpointMode: .turn
+        gitCheckpointMode: .turn,
+        aiPermissions: defaultAIPermissionsMap(),
+        batchConfirmEnabled: true,
+        notifyOnAutoActions: true
     )
 
     init(
@@ -2646,7 +2825,10 @@ struct AppSettings: Codable {
         commandCopyMode: CommandCopyMode,
         terminalApp: TerminalAppChoice,
         commandTimeoutSeconds: Double,
-        gitCheckpointMode: GitCheckpointMode = .turn
+        gitCheckpointMode: GitCheckpointMode = .turn,
+        aiPermissions: [String: AIPermissionMode] = AppSettings.defaultAIPermissionsMap(),
+        batchConfirmEnabled: Bool = true,
+        notifyOnAutoActions: Bool = true
     ) {
         self.theme = theme
         self.language = language
@@ -2660,6 +2842,9 @@ struct AppSettings: Codable {
         self.terminalApp = terminalApp
         self.commandTimeoutSeconds = commandTimeoutSeconds
         self.gitCheckpointMode = gitCheckpointMode
+        self.aiPermissions = aiPermissions
+        self.batchConfirmEnabled = batchConfirmEnabled
+        self.notifyOnAutoActions = notifyOnAutoActions
     }
 
     init(from decoder: Decoder) throws {
@@ -2677,6 +2862,9 @@ struct AppSettings: Codable {
         self.terminalApp = try c.decodeIfPresent(TerminalAppChoice.self, forKey: .terminalApp) ?? def.terminalApp
         self.commandTimeoutSeconds = try c.decodeIfPresent(Double.self, forKey: .commandTimeoutSeconds) ?? def.commandTimeoutSeconds
         self.gitCheckpointMode = try c.decodeIfPresent(GitCheckpointMode.self, forKey: .gitCheckpointMode) ?? def.gitCheckpointMode
+        self.aiPermissions = try c.decodeIfPresent([String: AIPermissionMode].self, forKey: .aiPermissions) ?? def.aiPermissions
+        self.batchConfirmEnabled = try c.decodeIfPresent(Bool.self, forKey: .batchConfirmEnabled) ?? def.batchConfirmEnabled
+        self.notifyOnAutoActions = try c.decodeIfPresent(Bool.self, forKey: .notifyOnAutoActions) ?? def.notifyOnAutoActions
     }
 }
 
@@ -2735,6 +2923,39 @@ final class CommandSettingsStore {
         update { s in
             guard index >= 0 && index < s.allowedCommandPrefixes.count else { return }
             s.allowedCommandPrefixes.remove(at: index)
+        }
+    }
+
+    func permissionMode(for category: AIPermissionCategory) -> AIPermissionMode {
+        return queue.sync {
+            settings.aiPermissions[category.rawValue] ?? category.defaultMode
+        }
+    }
+
+    func setPermissionMode(_ mode: AIPermissionMode, for category: AIPermissionCategory) {
+        update { s in
+            s.aiPermissions[category.rawValue] = mode
+        }
+    }
+
+    func applyPermissionPreset(_ preset: String) {
+        update { s in
+            var map: [String: AIPermissionMode] = [:]
+            for cat in AIPermissionCategory.allCases {
+                switch preset {
+                case "fluid":
+                    map[cat.rawValue] = .notify
+                case "strict":
+                    map[cat.rawValue] = .ask
+                default:
+                    map[cat.rawValue] = cat.defaultMode
+                }
+            }
+            s.aiPermissions = map
+            if preset == "fluid" {
+                s.notifyOnAutoActions = true
+                s.batchConfirmEnabled = true
+            }
         }
     }
 }
@@ -4922,23 +5143,39 @@ func authorizeCommand(
     command: String,
     root: URL,
     isTerminal: Bool,
-    allowInteractivePrompt: Bool
+    allowInteractivePrompt: Bool,
+    batch: BatchPermissionContext? = nil
 ) -> (allowed: Bool, reason: String) {
     if isDangerousCommand(command) {
         return (false, "blocked catastrophic command pattern")
     }
 
     let settings = WorkspaceStore.shared.effectiveSettings(for: root)
+    let globalSettings = CommandSettingsStore.shared.settings
     let allowlisted = matchesAllowedPrefixes(command, prefixes: settings.allowedCommandPrefixes)
 
     switch settings.commandSecurityMode {
     case .auto:
+        if globalSettings.notifyOnAutoActions {
+            let title = isTerminal ? L10n.t("Terminal Command", "Commande Terminal") : L10n.t("Shell Command", "Commande Shell")
+            NativeLifeBridge.postLifeNotification(title: title, body: String(command.prefix(100)))
+        }
         return (true, "auto")
     case .allowlist:
         if allowlisted { return (true, "allowlist") }
         return (false, "blocked by Settings (Allowlist Only)")
     case .prompt:
         if allowlisted { return (true, "allowlist") }
+        if globalSettings.batchConfirmEnabled && (batch?.isShellApprovedInBatch() == true) {
+            batch?.markShellConsumed()
+            if globalSettings.notifyOnAutoActions {
+                NativeLifeBridge.postLifeNotification(
+                    title: L10n.t("Batch Command Allowed", "Commande autorisée (lot)"),
+                    body: String(command.prefix(100))
+                )
+            }
+            return (true, "batch-approved")
+        }
         guard allowInteractivePrompt else {
             return (false, "requires interactive approval or Settings allowlist")
         }
@@ -4946,6 +5183,8 @@ func authorizeCommand(
         let projectName = root.lastPathComponent.isEmpty ? root.path : root.lastPathComponent
         let canAlwaysAllow = !hasShellChaining(command)
         let candidate = canAlwaysAllow ? basePrefixCandidate(for: command) : ""
+        let remaining = batch?.peekShellRemaining() ?? 1
+        let offerBatch = globalSettings.batchConfirmEnabled && remaining > 1
 
         let promptBlock: () -> (Bool, String) = {
             let alert = NSAlert()
@@ -4959,9 +5198,11 @@ func authorizeCommand(
                 : ""
             let previewCmd = command.replacingOccurrences(of: "\n", with: " ; ").trimmingCharacters(in: .whitespaces)
             let shortCmd = previewCmd.count > 96 ? String(previewCmd.prefix(96)) + "…" : previewCmd
-            alert.informativeText = "\(shortCmd)\n(\(projectName)\(sizeHint))"
+            let keyHint = offerBatch
+                ? L10n.t("Return: Run · ⌘Return: Allow All · Esc: Cancel", "Entrée : Exécuter · ⌘Entrée : Tout · Échap : Annuler")
+                : L10n.t("Return: Run · Esc: Cancel", "Entrée : Exécuter · Échap : Annuler")
+            alert.informativeText = "\(shortCmd)\n(\(projectName)\(sizeHint))\n\(keyHint)"
 
-            // Bounded scrollable monospace viewer so long commands never push buttons off-screen
             let boxW: CGFloat = 480
             let estimatedH = CGFloat(lineCount) * 16.5 + 24
             let boxH: CGFloat = min(260, max(72, estimatedH))
@@ -4998,18 +5239,43 @@ func authorizeCommand(
             container.addSubview(cmdScroll)
             alert.accessoryView = container
 
-            alert.addButton(withTitle: L10n.t("Run", "Exécuter"))
-            if !candidate.isEmpty {
-                alert.addButton(withTitle: L10n.t("Always Allow '\(candidate)'", "Toujours autoriser « \(candidate) »"))
+            let runBtn = alert.addButton(withTitle: L10n.t("Run", "Exécuter"))
+            runBtn.keyEquivalent = "\r"
+            var nextTag = 1001
+            var batchTag: Int? = nil
+            var alwaysTag: Int? = nil
+            if offerBatch {
+                let bBtn = alert.addButton(withTitle: L10n.t("Allow All (\(remaining))", "Tout autoriser (\(remaining))"))
+                bBtn.keyEquivalent = "\r"
+                bBtn.keyEquivalentModifierMask = [.command]
+                batchTag = nextTag
+                nextTag += 1
             }
-            alert.addButton(withTitle: L10n.t("Cancel", "Annuler"))
+            if !candidate.isEmpty {
+                let aBtn = alert.addButton(withTitle: L10n.t("Always Allow '\(candidate)'", "Toujours autoriser « \(candidate) »"))
+                aBtn.keyEquivalent = "a"
+                aBtn.keyEquivalentModifierMask = [.command]
+                alwaysTag = nextTag
+                nextTag += 1
+            }
+            let cancelBtn = alert.addButton(withTitle: L10n.t("Cancel", "Annuler"))
+            cancelBtn.keyEquivalent = "\u{1b}"
 
+            alert.layout()
+            alert.window.initialFirstResponder = runBtn
             NSApp.activate(ignoringOtherApps: true)
+            alert.window.makeKeyAndOrderFront(nil)
             let response = alert.runModal()
+            batch?.markShellConsumed()
+
             if response == .alertFirstButtonReturn {
                 return (true, "approved")
             }
-            if !candidate.isEmpty && response == .alertSecondButtonReturn {
+            if let bt = batchTag, response.rawValue == bt {
+                batch?.approveShellBatch()
+                return (true, "batch-approved")
+            }
+            if let at = alwaysTag, response.rawValue == at {
                 WorkspaceStore.shared.addAllowedPrefix(candidate, for: root)
                 return (true, "allowed+saved")
             }
@@ -5719,7 +5985,8 @@ func handleFrame(
     isStandalone: Bool = false,
     allowInteractivePrompt: Bool = true,
     aiActor: String = "",
-    onState: ((RouterState) -> Void)? = nil
+    onState: ((RouterState) -> Void)? = nil,
+    batch: BatchPermissionContext? = nil
 ) -> FrameOutcome {
     switch ctx.kind {
     case "filetree", "tree":
@@ -6992,10 +7259,10 @@ func handleFrame(
         )
 
     default:
-        if let devOutcome = handleDevToolsFrame(ctx, allowInteractivePrompt: allowInteractivePrompt) {
+        if let devOutcome = handleDevToolsFrame(ctx, allowInteractivePrompt: allowInteractivePrompt, batch: batch) {
             return devOutcome
         }
-        if let lifeOutcome = handleLifeFrame(ctx, allowInteractivePrompt: allowInteractivePrompt) {
+        if let lifeOutcome = handleLifeFrame(ctx, allowInteractivePrompt: allowInteractivePrompt, batch: batch) {
             return lifeOutcome
         }
         let msg = "unknown action '@@\(ctx.kind)'"
@@ -7111,6 +7378,7 @@ func runPayload(
         var clipboardOutputs: [String] = []
         var clipboardImages: [URL] = []
         let standalone = (frames.count == 1)
+        let batchContext = BatchPermissionContext(frames: frames)
 
         for frame in frames {
             if ["read", "filetree", "grep", "skill-read", "skill-tree", "skill-search", "plan-tree", "plan-read", "plan-search"].contains(frame.kind) || lifeReadKinds.contains(frame.kind) || devToolsReadKinds.contains(frame.kind) {
@@ -7121,7 +7389,8 @@ func runPayload(
                 isStandalone: standalone,
                 allowInteractivePrompt: allowInteractivePrompt,
                 aiActor: effectiveActor,
-                onState: onState
+                onState: onState,
+                batch: batchContext
             )
             if outcome.copiedToClipboard {
                 isClipboardInflow = true
@@ -15425,6 +15694,11 @@ final class MainWindowRootView: NSView {
     }
 }
 
+final class ActionSegmentedControl: NSSegmentedControl {
+    var onSegmentChanged: ((Int) -> Void)?
+    @objc func triggerSegment() { onSegmentChanged?(selectedSegment) }
+}
+
 final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     enum NavTab: Int {
         case dashboard = 0
@@ -15433,8 +15707,9 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         case git = 3
         case skills = 4
         case sources = 5
-        case settings = 6
-        case about = 7
+        case permissions = 6
+        case settings = 7
+        case about = 8
     }
 
     weak var controller: MenuBarController?
@@ -15473,7 +15748,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     private var rawExpandedEventIds = Set<String>()
     private var filteredEvents: [RouterEvent] = []
     private var activityVisibleLimit = 25
-    private var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .sources, .settings, .about]
+    private var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .sources, .permissions, .settings, .about]
 
     private static let clockTimeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -15487,6 +15762,9 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
 
     private var sourcesScroll: NSScrollView!
     private var sourcesStack: NSStackView!
+
+    private var permissionsScroll: NSScrollView!
+    private var permissionsStack: NSStackView!
 
     private var settingsScroll: NSScrollView!
     private var settingsStack: NSStackView!
@@ -15650,6 +15928,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         bottomNavCol.spacing = 4
 
         let bottomNavSpecs: [(NavTab, String, String)] = [
+            (.permissions, L10n.t("Permissions", "Permissions"), "lock.shield.fill"),
             (.settings, L10n.t("Settings", "Réglages"), "gearshape.fill"),
             (.about, L10n.t("About", "À propos"), "info.circle.fill")
         ]
@@ -15712,6 +15991,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         setupGitView()
         setupSkillsView()
         setupSourcesView()
+        setupPermissionsView()
         setupSettingsView()
         setupAboutView()
 
@@ -15955,6 +16235,13 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         embedInContentHost(sourcesScroll)
     }
 
+    private func setupPermissionsView() {
+        let pane = makeScrollableStackPane()
+        permissionsScroll = pane.scroll
+        permissionsStack = pane.stack
+        embedInContentHost(permissionsScroll)
+    }
+
     private func setupSettingsView() {
         let pane = makeScrollableStackPane()
         settingsScroll = pane.scroll
@@ -15973,6 +16260,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         gitPageController.view.isHidden = (tab != .git)
         skillsPageController.view.isHidden = (tab != .skills)
         sourcesScroll.isHidden = (tab != .sources)
+        permissionsScroll.isHidden = (tab != .permissions)
         settingsScroll.isHidden = (tab != .settings)
         aboutPageController.view.isHidden = (tab != .about)
         if dirtyTabs.contains(tab) {
@@ -16026,7 +16314,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     func refreshAll() {
-        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .sources, .settings, .about])
+        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .sources, .permissions, .settings, .about])
     }
 
     private func refreshCurrentTab() {
@@ -16034,16 +16322,17 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         reloadLocalizedChrome()
         dirtyTabs.remove(activeTab)
         switch activeTab {
-        case .dashboard: dashboardPageController?.reload()
-        case .projects: reloadProjectsView()
+        case .dashboard:   dashboardPageController?.reload()
+        case .projects:    reloadProjectsView()
         case .activity:
             reloadActivityProjectFilter()
             applyActivityFilter()
-        case .git:      gitPageController?.reload()
-        case .skills:   skillsPageController?.reload()
-        case .sources:  reloadSourcesView()
-        case .settings: reloadSettingsView()
-        case .about:    aboutPageController?.reload()
+        case .git:         gitPageController?.reload()
+        case .skills:      skillsPageController?.reload()
+        case .sources:     reloadSourcesView()
+        case .permissions: reloadPermissionsView()
+        case .settings:    reloadSettingsView()
+        case .about:       aboutPageController?.reload()
         }
     }
 
@@ -16053,6 +16342,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         navButtons[.activity]?.setTitle(L10n.t("Activity", "Activité"))
         navButtons[.skills]?.setTitle(L10n.t("Skills", "Compétences"))
         navButtons[.sources]?.setTitle(L10n.t("Trusted Apps", "Apps autorisées"))
+        navButtons[.permissions]?.setTitle(L10n.t("Permissions", "Permissions"))
         navButtons[.settings]?.setTitle(L10n.t("Settings", "Réglages"))
         activityTitleLabel?.stringValue = L10n.t("Recent Activity", "Activité récente")
         activitySubLabel?.stringValue = L10n.t(
@@ -17277,6 +17567,309 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         groupCard.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
     }
 
+    // MARK: Bottom Tab - AI Permissions & macOS Privacy
+
+    private func reloadPermissionsView() {
+        let stack = permissionsStack!
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+
+        let s = CommandSettingsStore.shared.settings
+
+        let headerRow = NSStackView()
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 8
+
+        let titleStack = NSStackView()
+        titleStack.orientation = .vertical
+        titleStack.alignment = .leading
+        titleStack.spacing = 4
+
+        let titleLbl = NSTextField(labelWithString: L10n.t("AI Permissions", "Permissions IA"))
+        titleLbl.font = NSFont.systemFont(ofSize: 22, weight: .bold)
+        let subLbl = NSTextField(labelWithString: L10n.t(
+            "Choose whether each AI action runs silently, sends a macOS notification, asks once per batch, or stays blocked.",
+            "Choisissez si chaque action IA s'exécute directement, notifie, demande 1 fois par lot ou reste bloquée."
+        ))
+        subLbl.font = NSFont.systemFont(ofSize: 13)
+        subLbl.textColor = .secondaryLabelColor
+        titleStack.addArrangedSubview(titleLbl)
+        titleStack.addArrangedSubview(subLbl)
+        headerRow.addArrangedSubview(titleStack)
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        headerRow.addArrangedSubview(spacer)
+
+        let fluidBtn = makeActionButton(L10n.t("Fluid (Notify)", "Fluide (Notifier)"), controlSize: .small) { [weak self] in
+            CommandSettingsStore.shared.applyPermissionPreset("fluid")
+            self?.reloadPermissionsView()
+        }
+        let balancedBtn = makeActionButton(L10n.t("Balanced", "Équilibré"), controlSize: .small) { [weak self] in
+            CommandSettingsStore.shared.applyPermissionPreset("balanced")
+            self?.reloadPermissionsView()
+        }
+        let strictBtn = makeActionButton(L10n.t("Ask All", "Tout demander"), controlSize: .small) { [weak self] in
+            CommandSettingsStore.shared.applyPermissionPreset("strict")
+            self?.reloadPermissionsView()
+        }
+        headerRow.addArrangedSubview(fluidBtn)
+        headerRow.addArrangedSubview(balancedBtn)
+        headerRow.addArrangedSubview(strictBtn)
+
+        stack.addArrangedSubview(headerRow)
+        headerRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+
+        // Behavior card
+        let behStack = NSStackView()
+        behStack.orientation = .vertical
+        behStack.alignment = .leading
+        behStack.spacing = 0
+        behStack.edgeInsets = NSEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
+
+        func makePermToggleRow(title: String, subtitle: String, isOn: Bool, onToggle: @escaping (Bool) -> Void) -> NSStackView {
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.spacing = 12
+            row.alignment = .centerY
+            row.edgeInsets = NSEdgeInsets(top: 10, left: 4, bottom: 10, right: 4)
+            let txt = NSStackView()
+            txt.orientation = .vertical
+            txt.alignment = .leading
+            txt.spacing = 2
+            let t = NSTextField(labelWithString: title)
+            t.font = NSFont.systemFont(ofSize: 13.5, weight: .medium)
+            let sub = NSTextField(labelWithString: subtitle)
+            sub.font = NSFont.systemFont(ofSize: 11.5)
+            sub.textColor = .secondaryLabelColor
+            txt.addArrangedSubview(t)
+            txt.addArrangedSubview(sub)
+            row.addArrangedSubview(txt)
+            let sp = NSView(); sp.setContentHuggingPriority(.init(1), for: .horizontal)
+            row.addArrangedSubview(sp)
+            row.addArrangedSubview(makeActionSwitch(isOn: isOn, onToggle: onToggle))
+            return row
+        }
+
+        let batchRow = makePermToggleRow(
+            title: L10n.t("Batch Approval (Stop Repeated Popups)", "Approbation par lot"),
+            subtitle: L10n.t("Adds 'Allow All (N)' (⌘Return) so 5 calendar deletes ask once instead of 5 times.", "Permet d'autoriser tout un lot avec ⌘Entrée."),
+            isOn: s.batchConfirmEnabled
+        ) { newVal in
+            CommandSettingsStore.shared.update { $0.batchConfirmEnabled = newVal }
+        }
+        let notifyRow = makePermToggleRow(
+            title: L10n.t("Notification Banners", "Bannières de notification"),
+            subtitle: L10n.t("Show a non-blocking macOS banner when Notify/Auto actions run.", "Affiche une notification macOS sans bloquer l'écran."),
+            isOn: s.notifyOnAutoActions
+        ) { newVal in
+            CommandSettingsStore.shared.update { $0.notifyOnAutoActions = newVal }
+        }
+        behStack.addArrangedSubview(batchRow)
+        batchRow.widthAnchor.constraint(equalTo: behStack.widthAnchor, constant: -32).isActive = true
+        let bSep = NSBox(); bSep.boxType = .separator; bSep.translatesAutoresizingMaskIntoConstraints = false
+        behStack.addArrangedSubview(bSep)
+        bSep.widthAnchor.constraint(equalTo: behStack.widthAnchor, constant: -32).isActive = true
+        behStack.addArrangedSubview(notifyRow)
+        notifyRow.widthAnchor.constraint(equalTo: behStack.widthAnchor, constant: -32).isActive = true
+
+        let behCard = makeGlassCardBox(highlighted: false, innerStack: behStack)
+        stack.addArrangedSubview(behCard)
+        behCard.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+
+        // AI Categories Card
+        let catHeader = NSTextField(labelWithString: L10n.t("AI Action Permissions", "Permissions des actions IA"))
+        catHeader.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        catHeader.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(catHeader)
+
+        let catStack = NSStackView()
+        catStack.orientation = .vertical
+        catStack.alignment = .leading
+        catStack.spacing = 0
+        catStack.edgeInsets = NSEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
+
+        let modes: [AIPermissionMode] = [.allow, .notify, .ask, .block]
+        let allCats = AIPermissionCategory.allCases
+        for (idx, cat) in allCats.enumerated() {
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.spacing = 12
+            row.alignment = .centerY
+            row.edgeInsets = NSEdgeInsets(top: 9, left: 4, bottom: 9, right: 4)
+
+            let iconView = NSImageView()
+            iconView.translatesAutoresizingMaskIntoConstraints = false
+            iconView.widthAnchor.constraint(equalToConstant: 20).isActive = true
+            iconView.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            iconView.image = makeSymbol(cat.symbolName, pointSize: 14, weight: .medium, color: .controlAccentColor)
+            row.addArrangedSubview(iconView)
+
+            let txt = NSStackView()
+            txt.orientation = .vertical
+            txt.alignment = .leading
+            txt.spacing = 1
+            let t = NSTextField(labelWithString: cat.displayTitle)
+            t.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+            let sub = NSTextField(labelWithString: cat.subtitle)
+            sub.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+            sub.textColor = .secondaryLabelColor
+            txt.addArrangedSubview(t)
+            txt.addArrangedSubview(sub)
+            row.addArrangedSubview(txt)
+
+            let sp = NSView(); sp.setContentHuggingPriority(.init(1), for: .horizontal)
+            row.addArrangedSubview(sp)
+
+            let seg = ActionSegmentedControl(
+                labels: modes.map { $0.displayTitle },
+                trackingMode: .selectOne,
+                target: nil,
+                action: nil
+            )
+            seg.target = seg
+            seg.action = #selector(ActionSegmentedControl.triggerSegment)
+            seg.segmentStyle = .rounded
+            seg.controlSize = .small
+            let curMode = CommandSettingsStore.shared.permissionMode(for: cat)
+            seg.selectedSegment = modes.firstIndex(of: curMode) ?? 2
+            seg.onSegmentChanged = { segIdx in
+                guard segIdx >= 0 && segIdx < modes.count else { return }
+                CommandSettingsStore.shared.setPermissionMode(modes[segIdx], for: cat)
+            }
+            row.addArrangedSubview(seg)
+
+            catStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: catStack.widthAnchor, constant: -32).isActive = true
+
+            if idx < allCats.count {
+                let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false
+                catStack.addArrangedSubview(sep)
+                sep.widthAnchor.constraint(equalTo: catStack.widthAnchor, constant: -32).isActive = true
+            }
+        }
+
+        // Shell & Terminal Row synced with CommandSecurityMode
+        let shellRow = NSStackView()
+        shellRow.orientation = .horizontal
+        shellRow.spacing = 12
+        shellRow.alignment = .centerY
+        shellRow.edgeInsets = NSEdgeInsets(top: 9, left: 4, bottom: 9, right: 4)
+        let shellIcon = NSImageView()
+        shellIcon.translatesAutoresizingMaskIntoConstraints = false
+        shellIcon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        shellIcon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        shellIcon.image = makeSymbol("terminal.fill", pointSize: 14, weight: .medium, color: .controlAccentColor)
+        shellRow.addArrangedSubview(shellIcon)
+        let shellTxt = NSStackView()
+        shellTxt.orientation = .vertical
+        shellTxt.alignment = .leading
+        shellTxt.spacing = 1
+        let stLbl = NSTextField(labelWithString: L10n.t("Shell & Terminal", "Shell et Terminal"))
+        stLbl.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        let stSub = NSTextField(labelWithString: "@@command · @@terminal (trusted prefixes in Settings)")
+        stSub.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        stSub.textColor = .secondaryLabelColor
+        shellTxt.addArrangedSubview(stLbl)
+        shellTxt.addArrangedSubview(stSub)
+        shellRow.addArrangedSubview(shellTxt)
+        let shSp = NSView(); shSp.setContentHuggingPriority(.init(1), for: .horizontal)
+        shellRow.addArrangedSubview(shSp)
+
+        let shModes: [CommandSecurityMode] = [.auto, .allowlist, .prompt]
+        let shSeg = ActionSegmentedControl(
+            labels: [L10n.t("Auto", "Auto"), L10n.t("Allowlist", "Liste"), L10n.t("Ask", "Demander")],
+            trackingMode: .selectOne,
+            target: nil,
+            action: nil
+        )
+        shSeg.target = shSeg
+        shSeg.action = #selector(ActionSegmentedControl.triggerSegment)
+        shSeg.segmentStyle = .rounded
+        shSeg.controlSize = .small
+        shSeg.selectedSegment = shModes.firstIndex(of: s.commandSecurityMode) ?? 2
+        shSeg.onSegmentChanged = { idx in
+            guard idx >= 0 && idx < shModes.count else { return }
+            CommandSettingsStore.shared.update { $0.commandSecurityMode = shModes[idx] }
+        }
+        shellRow.addArrangedSubview(shSeg)
+        catStack.addArrangedSubview(shellRow)
+        shellRow.widthAnchor.constraint(equalTo: catStack.widthAnchor, constant: -32).isActive = true
+
+        let catCard = makeGlassCardBox(highlighted: false, innerStack: catStack)
+        stack.addArrangedSubview(catCard)
+        catCard.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+
+        // macOS System Privacy Card
+        let sysHeader = NSTextField(labelWithString: L10n.t("macOS System Privacy", "Confidentialité macOS"))
+        sysHeader.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        sysHeader.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(sysHeader)
+
+        let sysStack = NSStackView()
+        sysStack.orientation = .vertical
+        sysStack.alignment = .leading
+        sysStack.spacing = 0
+        sysStack.edgeInsets = NSEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
+
+        let privacyRows = SystemPrivacyStatus.snapshot()
+        for (idx, p) in privacyRows.enumerated() {
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.spacing = 12
+            row.alignment = .centerY
+            row.edgeInsets = NSEdgeInsets(top: 9, left: 4, bottom: 9, right: 4)
+
+            let ic = NSImageView()
+            ic.translatesAutoresizingMaskIntoConstraints = false
+            ic.widthAnchor.constraint(equalToConstant: 20).isActive = true
+            ic.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            ic.image = makeSymbol(p.symbol, pointSize: 14, weight: .medium, color: p.granted ? .systemGreen : .systemOrange)
+            row.addArrangedSubview(ic)
+
+            let txt = NSStackView()
+            txt.orientation = .vertical
+            txt.alignment = .leading
+            txt.spacing = 1
+            let t = NSTextField(labelWithString: p.title)
+            t.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+            let sub = NSTextField(labelWithString: p.subtitle)
+            sub.font = NSFont.systemFont(ofSize: 11)
+            sub.textColor = .secondaryLabelColor
+            txt.addArrangedSubview(t)
+            txt.addArrangedSubview(sub)
+            row.addArrangedSubview(txt)
+
+            let sp = NSView(); sp.setContentHuggingPriority(.init(1), for: .horizontal)
+            row.addArrangedSubview(sp)
+
+            let statusLbl = NSTextField(labelWithString: p.granted ? L10n.t("Granted", "Autorisé") : L10n.t("Needs Access", "À autoriser"))
+            statusLbl.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+            statusLbl.textColor = p.granted ? .systemGreen : .systemOrange
+            row.addArrangedSubview(statusLbl)
+
+            let openBtn = makeActionButton(L10n.t("Open Settings", "Ouvrir"), controlSize: .small) {
+                if let url = URL(string: p.settingsURL) {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            row.addArrangedSubview(openBtn)
+
+            sysStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: sysStack.widthAnchor, constant: -32).isActive = true
+
+            if idx < privacyRows.count - 1 {
+                let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false
+                sysStack.addArrangedSubview(sep)
+                sep.widthAnchor.constraint(equalTo: sysStack.widthAnchor, constant: -32).isActive = true
+            }
+        }
+
+        let sysCard = makeGlassCardBox(highlighted: false, innerStack: sysStack)
+        stack.addArrangedSubview(sysCard)
+        sysCard.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+    }
+
     // MARK: Tab 4 - Friendly Apple Settings
 
     private func reloadSettingsView() {
@@ -18222,6 +18815,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Open Clip Dump", action: #selector(openDashboard), keyEquivalent: "o")
+        appMenu.addItem(withTitle: "Permissions…", action: #selector(openPermissions), keyEquivalent: "")
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         appMenu.addItem(withTitle: "Install 'clipdump' Command in PATH", action: #selector(installCLICommand), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
@@ -18541,6 +19135,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         cliMenuItem.target = self
         menu.addItem(cliMenuItem)
 
+        let permsItem = NSMenuItem(title: L10n.t("Permissions…", "Permissions…"), action: #selector(openPermissions), keyEquivalent: "")
+        permsItem.target = self
+        menu.addItem(permsItem)
+
         let settingsItem = NSMenuItem(title: L10n.t("Settings…", "Réglages…"), action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -18646,6 +19244,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
     @objc func openSources() {
         openDashboardTab(.sources)
+    }
+
+    @objc func openPermissions() {
+        openDashboardTab(.permissions)
     }
 
     @objc func openSettings() {
