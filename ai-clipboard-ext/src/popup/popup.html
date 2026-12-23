@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Clipboard Bridge</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="brand">
+          <img class="brand-icon" src="../icons/icon-32.png" alt="" />
+          <div>
+            <div class="title">AI Clipboard Bridge</div>
+            <div class="subtitle">Clip Dump for macOS</div>
+          </div>
+        </div>
+        <div id="site-pill" class="pill pill-muted">
+          <span class="dot"></span>
+          <span id="site-label">Checking…</span>
+        </div>
+      </header>
+
+      <section class="split-actions">
+        <button id="btn-copy-now" type="button" class="btn btn-primary btn-split">
+          <div class="btn-top">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="12" height="12" rx="2.5"></rect>
+              <path d="M5 15H4.5A2.5 2.5 0 0 1 2 12.5v-8A2.5 2.5 0 0 1 4.5 2h8A2.5 2.5 0 0 1 15 4.5V5"></path>
+            </svg>
+            <span>Copy</span>
+            <kbd>⌥⇧C</kbd>
+          </div>
+          <div class="btn-sub">AI reply → Clipboard</div>
+        </button>
+
+        <button id="btn-paste-now" type="button" class="btn btn-secondary btn-split">
+          <div class="btn-top">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 4h1.5A2.5 2.5 0 0 1 20 6.5v13a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 19.5v-13A2.5 2.5 0 0 1 6.5 4H8"></path>
+              <rect x="8" y="2" width="8" height="4" rx="1.25"></rect>
+              <path d="M12 10.5v6"></path>
+              <path d="M9.5 14l2.5 2.5 2.5-2.5"></path>
+            </svg>
+            <span>Paste</span>
+            <kbd>⌥⇧V</kbd>
+          </div>
+          <div class="btn-sub">Clipboard → Prompt</div>
+        </button>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <div>
+            <div class="row-title">Auto-Copy Last Response</div>
+            <div class="row-desc">Mode: copy last reply to clipboard on finish</div>
+          </div>
+          <label class="switch" aria-label="Toggle Auto-Copy Last Response">
+            <input id="auto-copy-toggle" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="row">
+          <div>
+            <div class="row-title">Auto-Paste Clip Dump</div>
+            <div class="row-desc">Fill prompt when @@ results hit clipboard (no auto-send)</div>
+          </div>
+          <label class="switch" aria-label="Toggle Auto-Paste Clip Dump">
+            <input id="auto-paste-toggle" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="mode-block">
+          <div class="row-title">Clip Dump Format</div>
+          <div class="segmented" role="group" aria-label="Copy format">
+            <button type="button" class="seg-btn" data-mode="clipdump">Clip Dump</button>
+            <button type="button" class="seg-btn" data-mode="clipdump-docs">Auto @@docs</button>
+            <button type="button" class="seg-btn" data-mode="markdown">Raw MD</button>
+          </div>
+          <div id="mode-hint" class="mode-hint">
+            Preserves root-level @@ frames cleanly &amp; strips UI noise.
+          </div>
+        </div>
+      </section>
+
+      <section class="actions">
+        <button id="btn-save-docs" type="button" class="btn btn-secondary btn-docs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6.5A2.5 2.5 0 0 0 4 4.5v15A2.5 2.5 0 0 0 6.5 22h11a2.5 2.5 0 0 0 2.5-2.5V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="12" y1="17.5" x2="12" y2="11.5"></line>
+            <line x1="9" y1="14.5" x2="15" y2="14.5"></line>
+          </svg>
+          <span>Save Reply to Clip Dump Docs</span>
+        </button>
+      </section>
+
+      <section class="card preview-card">
+        <div class="preview-head">
+          <div class="preview-meta">
+            <span class="row-title">Last Copied</span>
+            <span id="last-meta" class="meta-badge">Nothing yet</span>
+          </div>
+          <button id="btn-recopy" type="button" class="mini-btn" disabled>Re-copy</button>
+        </div>
+        <pre id="last-preview" class="preview-box">Run a prompt or press ⌥⇧C on any AI reply.</pre>
+      </section>
+
+      <footer class="footer">
+        <span id="status-toast" class="status-toast">⌥⇧C: Selection · Hovered · Last</span>
+        <button id="btn-shortcuts" type="button" class="link-btn">Shortcuts…</button>
+      </footer>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
