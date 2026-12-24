@@ -1,9 +1,16 @@
 import Foundation
 import AppKit
 
+struct CommandStep {
+    let label: String
+    let command: String
+}
+
 struct ParsedCommandSpec {
     let label: String
     let command: String
+    let steps: [CommandStep]
+    let continueOnError: Bool
     let runtimeLabel: String
     let interpreterExe: String
     let interpreterArgs: [String]
@@ -94,17 +101,21 @@ private func resolveSafeWorkDir(root: URL, rawCwd: String) -> (url: URL, rel: St
     return (candidate, parts.joined(separator: "/"))
 }
 
-private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: String, forceCopy: Bool, forceQuiet: Bool, allowFail: Bool, timeoutSeconds: TimeInterval?) {
+private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: String, forceCopy: Bool, forceQuiet: Bool, allowFail: Bool, stepMode: Bool, continueOnError: Bool, timeoutSeconds: TimeInterval?) {
     var forceCopy = false
     var forceQuiet = false
     var allowFail = false
+    var stepMode = false
+    var continueOnError = false
     var timeoutSeconds: TimeInterval? = nil
 
     func applyToken(_ rawTok: String) {
-        let low = rawTok.trimmingCharacters(in: .whitespaces).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let low = rawTok.trimmingCharacters(in: CharacterSet(charactersIn: "[]# \t")).lowercased()
         if low == "copy" || low == "copier" { forceCopy = true }
         else if low == "quiet" || low == "nocopy" || low == "no-copy" { forceQuiet = true }
         else if low == "allow-fail" || low == "allowfail" || low == "ignore-exit" { allowFail = true }
+        else if low == "steps" || low == "batch" { stepMode = true }
+        else if low == "continue" || low == "keep-going" || low == "keepgoing" { continueOnError = true }
         else if low.hasPrefix("timeout="), let val = Double(low.dropFirst("timeout=".count)), val > 0 {
             timeoutSeconds = min(600, max(1, val))
         }
@@ -117,9 +128,12 @@ private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: Stri
     }
 
     var clean = rawRest
-    let rx = try! NSRegularExpression(pattern: #"(?i)(?:^|\s)#(copy|copier|quiet|nocopy|no-copy|allow-fail|allowfail|ignore-exit|timeout=[0-9]+(?:\.[0-9]+)?)(?=\s|$)"#)
+    let rx = try! NSRegularExpression(pattern: #"(?i)(?:^|\s)\[?#?(copy|copier|quiet|nocopy|no-copy|allow-fail|allowfail|ignore-exit|steps|batch|continue|keep-going|keepgoing|timeout=[0-9]+(?:\.[0-9]+)?)\]?(?=\s|$)"#)
     let matches = rx.matches(in: clean, range: NSRange(clean.startIndex..., in: clean)).reversed()
     for m in matches {
+        let fullStr = (clean as NSString).substring(with: m.range).trimmingCharacters(in: .whitespaces)
+        // Require either leading '#' or '[#' so normal words like "copy" in a label aren't stripped
+        guard fullStr.hasPrefix("#") || fullStr.hasPrefix("[#") else { continue }
         if m.range(at: 1).location != NSNotFound {
             applyToken((clean as NSString).substring(with: m.range(at: 1)))
         }
@@ -127,7 +141,22 @@ private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: Stri
             clean.removeSubrange(r)
         }
     }
-    return (clean.trimmingCharacters(in: .whitespacesAndNewlines), forceCopy, forceQuiet, allowFail, timeoutSeconds)
+    return (clean.trimmingCharacters(in: .whitespacesAndNewlines), forceCopy, forceQuiet, allowFail, stepMode, continueOnError, timeoutSeconds)
+}
+
+private func parseStepLine(_ arg: String) -> CommandStep? {
+    let trimmed = arg.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if let pipe = trimmed.firstIndex(of: "|") {
+        let left = String(trimmed[..<pipe]).trimmingCharacters(in: .whitespaces)
+        let right = String(trimmed[trimmed.index(after: pipe)...]).trimmingCharacters(in: .whitespaces)
+        if !right.isEmpty {
+            let lbl = left.isEmpty ? String(right.prefix(48)) : left
+            return CommandStep(label: lbl, command: right)
+        }
+    }
+    let lbl = trimmed.count > 48 ? String(trimmed.prefix(48)) + "…" : trimmed
+    return CommandStep(label: lbl, command: trimmed)
 }
 
 func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
@@ -142,6 +171,8 @@ func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
     var allowFail = flagRes.allowFail
     var forceCopy = flagRes.forceCopy
     var forceQuiet = flagRes.forceQuiet
+    var continueOnError = flagRes.continueOnError
+    var explicitSteps: [CommandStep] = []
     var scriptLines: [String] = []
     var bodyStarted = false
 
@@ -175,6 +206,12 @@ func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
                 } else if k == "allow_fail" || k == "allow-fail" {
                     allowFail = ["true", "1", "yes", "oui"].contains(v.lowercased())
                     continue
+                } else if k == "continue" || k == "continue_on_error" || k == "keep_going" {
+                    continueOnError = ["true", "1", "yes", "oui"].contains(v.lowercased())
+                    continue
+                } else if k == "step" || k == "cmd" || k == "run" {
+                    if let step = parseStepLine(v) { explicitSteps.append(step) }
+                    continue
                 } else if k == "env", let eq = v.firstIndex(of: "=") {
                     let ek = String(v[..<eq]).trimmingCharacters(in: .whitespaces)
                     let ev = String(v[v.index(after: eq)...])
@@ -188,6 +225,15 @@ func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
             }
             bodyStarted = true
         }
+        // Allow trailing `step:` lines cleanly too
+        if !explicitSteps.isEmpty, let colon = trimmed.firstIndex(of: ":") {
+            let k = String(trimmed[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
+            let v = String(trimmed[trimmed.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            if k == "step" || k == "cmd" || k == "run" {
+                if let step = parseStepLine(v) { explicitSteps.append(step) }
+                continue
+            }
+        }
         scriptLines.append(line)
     }
 
@@ -198,7 +244,7 @@ func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
     let runtime = resolveCommandRuntime(detectedLang)
     guard let rt = runtime else {
         return ParsedCommandSpec(
-            label: head, command: "", runtimeLabel: detectedLang,
+            label: head, command: "", steps: [], continueOnError: continueOnError, runtimeLabel: detectedLang,
             interpreterExe: "", interpreterArgs: [], scriptExt: "", runAsFile: false,
             workDir: ctx.root, relativeCwd: ".", timeoutSeconds: timeoutSeconds,
             extraEnv: extraEnv, forceCopy: forceCopy, forceQuiet: forceQuiet, allowFail: allowFail,
@@ -208,11 +254,22 @@ func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
 
     guard let safeCwd = resolveSafeWorkDir(root: ctx.root, rawCwd: cwdRaw) else {
         return ParsedCommandSpec(
-            label: head, command: "", runtimeLabel: rt.label,
+            label: head, command: "", steps: [], continueOnError: continueOnError, runtimeLabel: rt.label,
             interpreterExe: rt.exe, interpreterArgs: rt.args, scriptExt: rt.ext, runAsFile: rt.runAsFile,
             workDir: ctx.root, relativeCwd: cwdRaw, timeoutSeconds: timeoutSeconds,
             extraEnv: extraEnv, forceCopy: forceCopy, forceQuiet: forceQuiet, allowFail: allowFail,
             parseError: "invalid or unsafe cwd '\(cwdRaw)' (must be an existing relative folder inside workspace)"
+        )
+    }
+
+    if !explicitSteps.isEmpty {
+        let joined = explicitSteps.map { $0.command }.joined(separator: "\n")
+        return ParsedCommandSpec(
+            label: head, command: joined, steps: explicitSteps, continueOnError: continueOnError,
+            runtimeLabel: rt.label, interpreterExe: rt.exe, interpreterArgs: rt.args,
+            scriptExt: rt.ext, runAsFile: false, workDir: safeCwd.url, relativeCwd: safeCwd.rel,
+            timeoutSeconds: timeoutSeconds, extraEnv: extraEnv, forceCopy: forceCopy,
+            forceQuiet: forceQuiet, allowFail: allowFail, parseError: ""
         )
     }
 
@@ -230,9 +287,20 @@ func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
         command = head.isEmpty ? bodyCode : head
     }
 
+    let cleanCmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
+    var steps: [CommandStep] = []
+    if flagRes.stepMode && !rt.runAsFile {
+        let rawLines = cleanCmd.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        steps = rawLines.compactMap { parseStepLine($0) }
+    }
+
     return ParsedCommandSpec(
         label: label,
-        command: command.trimmingCharacters(in: .whitespacesAndNewlines),
+        command: cleanCmd,
+        steps: steps,
+        continueOnError: continueOnError,
         runtimeLabel: rt.label,
         interpreterExe: rt.exe,
         interpreterArgs: rt.args,
