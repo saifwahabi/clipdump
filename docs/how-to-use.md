@@ -23,6 +23,14 @@
 | **`⌘O`** | Open Clip Dump Main Window |
 | **`⌘,`** | Open Settings |
 
+### AI Clipboard Bridge Browser Shortcuts (Helium / Chrome / Firefox)
+
+| Shortcut | Action |
+| :--- | :--- |
+| **`⌥⇧C`** (`Alt+Shift+C`) | Copy Selection → Hovered Reply → Latest AI Reply to clipboard |
+| **`⌥⇧V`** (`Alt+Shift+V`) | Paste system clipboard directly into the active AI prompt box |
+| **`⌥⇧A`** (`Alt+Shift+A`) | Toggle **Auto-Copy Last Response** `On` / `Off` instantly |
+
 ---
 
 ## 2. All AI Colors, Sounds & Dome Bot Expressions Explained
@@ -139,31 +147,40 @@ All integrations spin up only when called (**0% background RAM/CPU**). All reads
 - `## @@timer-edit: <id_or_label> | <+5m|-2m|new_duration> [| <new_label>]`
 - `## @@timer-stop: <id_or_label|all>`
 
-### Mail (`Mail.app`), Contacts (`CNContactStore`) & Messages
+### Mail (`Mail.app`) & Messages with File Attachments
+File attachments are fully supported across **Mail** and **Messages**. You can attach files using body lines (`attach: <path>`, `file: <path>`, `pj: <path>`) or trailing pipe syntax (`to | subject | file1, file2`). Paths can be workspace-relative (`docs/report.pdf`), home-relative (`~/Documents/notes.pdf`), absolute, or raw Finder `file://` URLs (with `%20` auto-decoded). Secret `.env*` files are blocked automatically.
+
 - `## @@mail-read[: <count|unread|flagged>]` · `## @@mail-find: <query> [| <count>]` · `## @@mail-open: <query>`
-- `## @@mail-draft: <to_or_name> | <subject>` *(body below)* — Safe visible draft in Mail.app (auto-resolves names from Contacts).
-- `## @@mail-reply: <subject_or_sender>` *(body below)* — Opens visible reply draft.
-- `## @@mail-send: <to_or_name> | <subject>` *(body below)* — Always shows confirmation preview first.
+- `## @@mail-draft: <to_or_name> | <subject> [| attach_path]` *(body below)* — Opens visible draft in Mail.app with files attached.
+- `## @@mail-reply: <subject_or_sender> [| attach_path]` *(body below)* — Opens visible reply draft with attachments.
+- `## @@mail-send: <to_or_name> | <subject> [| attach_path]` *(body below)* — Sends email directly (gated by Permissions tab; displays attached files & sizes in confirmation preview).
 - `## @@mail-mark: <query> | read|unread|flag|unflag` · `## @@mail-move: <query> -> <mailbox>` · `## @@mail-delete: <query>`
+
+```markdown
+## @@mail-draft: team@example.com | Project Update
+attach: docs/how-to-use.md
+attach: ~/Downloads/invoice.pdf
+
+Hi team,
+
+Attached are the latest guides and documentation for review.
+```
+
 - `## @@contacts-find: <name|all>` *(aliases: `contact-find`, `contact`, `contacts`, `contact-chercher`)* — Local Apple Contacts lookup (or `all` / `tous` to list up to 100 contacts alphabetically).
 - `## @@contacts-add: <Full Name> [| <phone>] [| <email>] [| <company>]` *(aliases: `contact-add`, `contact-create`, `contacts-create`, `contact-ajouter`)* — Creates a new Apple Contacts card (always confirms, warns on matching names, auto-detects `@` in slot 2).
 - `## @@contacts-edit: <name>` *(aliases: `contact-edit`, `contacts-update`, `contact-update`, `contact-modifier`; body `key: value`)* — Updates an existing card (`email:`, `set email:`, `phone:`, `set phone:`, `name:`, `first:`, `last:`, `nickname:`, `company:`; always confirms, deduplicates appended phone/email values).
-- `## @@contacts-delete: <name>` *(aliases: `contact-delete`, `contacts-rm`, `contact-rm`, `contact-supprimer`)* — Removes a card from Apple Contacts (warning confirmation preview). *(Note: `contacts-add` / `contacts-edit` skip `CNContact.note` so ad-hoc `./install` builds never hit macOS's restricted Notes entitlement.)*
+- `## @@contacts-delete: <name>` *(aliases: `contact-delete`, `contacts-rm`, `contact-rm`, `contact-supprimer`)* — Removes a card from Apple Contacts (warning confirmation preview).
+
+- `## @@messages-draft: <name_or_phone> [| attach_path]` *(body below)* — Resolves contact & opens a native macOS message compose window pre-filled with recipient, text, and files via `NSSharingService`.
+- `## @@messages-send: <name_or_phone> [| attach_path]` *(body below)* — Sends message and attached files via Messages.app (gated by Permissions tab).
+- `## @@messages-read[: <count|contact>]` / `## @@messages-find: <query> [| <count>]` — Reads `~/Library/Messages/chat.db` *(requires Full Disk Access in macOS Privacy & Security)*.
 
 ```markdown
-## @@contacts-find: all
+## @@messages-draft: Dad
+attach: docs/dump/2026-12-23_brainstorm-clipdump-features.md
 
-## @@contacts-add: Dali Wahabi | +21629553719 | dali@example.com | Studio
-
-## @@contacts-edit: Dali Wahabi
-name: Dad
-email: daliwahabi18@gmail.com
-
-## @@contacts-delete: Dad
+Here is the plan we talked about!
 ```
-- `## @@messages-draft: <name_or_phone>` *(body below)* — Resolves contact & opens pre-filled `Messages.app` compose window.
-- `## @@messages-send: <name_or_phone>` *(body below)* — Always confirms exact handle & body before sending.
-- `## @@messages-read[: <count|contact>]` / `## @@messages-find: <query> [| <count>]` — Reads `~/Library/Messages/chat.db` *(requires Full Disk Access in macOS Privacy & Security)*.
 
 ### Links, Maps, Web Search & Apple Shortcuts
 - `## @@open: <url_or_deeplink> [| <AppName>]` — Safe scheme allowlist + host confirmation on `http(s)://`.
@@ -196,9 +213,81 @@ body:
 
 ---
 
-## 9. Safety & Permissions
+## 9. Unified AI Permissions & Notification System
 
-- **Security Modes (Per Project):** `Ask me every time` (default safest), `Allowlist Only`, or `Run automatically` (still blocks catastrophic `rm -rf /`, `mkfs`, `dd` patterns).
-- **Atomic Restore & Git Checkpoints:** Every file overwrite/delete writes an undo snapshot before touching disk; optional per-turn Git commits stage only the files changed in that AI turn.
-- **Permissions:** Grant Calendar, Reminders, Contacts, and Automation (`Mail`, `Messages`, `Terminal`) once when prompted.
-- **Terminal Command (`clipdump`):** `./install` installs the `clipdump` command in your `PATH` pointing to `/Applications/ClipDump.app/Contents/MacOS/ClipDump --cli`. You can also reinstall or remove it anytime in **Settings → Terminal Command** or the menu bar.
+Clip Dump features a dedicated **Permissions** tab pinned at the bottom of the sidebar (`lock.shield.fill`) giving you complete, transparent control over how AI actions execute on your Mac.
+
+### Granular Action Policies (`Allow` · `Notify` · `Ask` · `Block`)
+Every external and mutating action is governed by a policy you can tune per category:
+- **`Allow`:** Executes silently without interruption.
+- **`Notify`:** Executes immediately and displays a non-blocking macOS notification banner with the action details (zero window-stealing!).
+- **`Ask`:** Displays a keyboard-first scrollable confirmation modal.
+- **`Block`:** Denies the action immediately and returns an error diagnostic to the clipboard.
+
+| Category | Commands Covered | Default Preset |
+| :--- | :--- | :--- |
+| **Calendar Add / Edit / Move** | `@@calendar-add`, `edit`, `move` | `Notify` |
+| **Calendar Delete** | `@@calendar-delete` | `Ask` |
+| **Reminders Add / Edit / Done** | `@@reminders-add`, `edit`, `move`, `done`, `undo` | `Notify` |
+| **Reminders Delete** | `@@reminders-delete` | `Ask` |
+| **Mail Drafts & Replies** | `@@mail-draft`, `reply`, `mark` | `Allow` |
+| **Mail Send / Move / Delete** | `@@mail-send`, `move`, `delete` | `Ask` |
+| **Messages Draft** | `@@messages-draft` | `Allow` |
+| **Messages Send** | `@@messages-send` | `Ask` |
+| **Contacts** | `@@contacts-add`, `edit`, `delete` | `Ask` |
+| **Links & Shortcuts** | `@@open` (external URLs), `@@shortcut` | `Ask` |
+| **API & WebSocket** | Mutating `@@api` (POST/PUT/DELETE), `@@ws` | `Ask` |
+| **Shell & Terminal** | `@@command`, `@@terminal` | Synced with Security Policy (`Prompt` / `Allowlist` / `Auto`) |
+
+### One-Click Presets
+- **`Fluid (Notify)`:** Turns all routine actions to `Notify` so multi-action AI loops run smoothly without modal popups while sending gentle macOS banners.
+- **`Balanced`:** Safe defaults (destructive sends/deletes ask; routine adds/edits notify).
+- **`Ask All`:** Maximum strictness for sensitive environments.
+
+### Batch Approvals (`⌘Return`)
+When an AI proposes multiple actions (such as cleaning up 5 calendar events), Clip Dump groups them into a batch:
+- Press **`Return`**: Approves the current item once.
+- Press **`⌘Return`** (`Allow All (N)`): Approves all remaining actions in the batch in one stroke—no repetitive popup loops!
+- Press **`⌘A`** (`Always Notify`): Automatically flips that category to `Notify` in your settings.
+- Press **`Esc`**: Cancels execution safely.
+
+### Live macOS Privacy Status
+The Permissions tab includes live TCC diagnostic rows for **Calendars**, **Reminders**, **Contacts**, and **Full Disk Access** (for reading Messages history), with one-click buttons to open the exact macOS System Settings pane.
+
+---
+
+## 10. AI Clipboard Bridge (Browser Extension Companion)
+
+Located under `ai-clipboard-ext/`, the extension connects **Google AI Studio, ChatGPT, Claude, Gemini, Perplexity, DeepSeek, and Grok** directly into Clip Dump:
+
+- **Auto-Copy Last Response:** Copies the AI's final Markdown reply to your system clipboard automatically as soon as rendering finishes.
+- **Copy Format Modes:**
+  - **`@@ Only`:** Only auto-copies replies containing `## @@<command>` blocks, leaving regular conversational chats in the browser untouched.
+  - **`Clip Dump`:** Normalizes root-level `@@` frames and strips UI noise (e.g. "Copy code", SVG buttons).
+  - **`@@docs`:** Wraps the entire reply in a Clip Dump note frame (`## @@docs: dump/YYYY-MM-DD_<site>-<slug>.md`).
+  - **`Raw MD`:** Copies raw Markdown without header normalization.
+- **Auto-Paste Clip Dump:** Detects incoming `# CONTEXT BUNDLE` results arriving on your clipboard and drops them straight into the active prompt box (100% human-in-the-loop: fills the box ready for review, **never** auto-sends).
+- **AppKit UI & Snap Buttons:** Compact macOS-styled popover with tactile snap-toggle buttons for instant one-click activation. Settings broadcast live to all tabs with zero page reload required.
+
+---
+
+## 11. Modular Architecture & Adding Custom Commands
+
+Every `@@` action in Clip Dump is a standalone, single-responsibility Swift file located under `scripts/actions/<group>/<Name>Action.swift` conforming to `ClipDumpAction`:
+
+```swift
+protocol ClipDumpAction {
+    static var kind: String { get }
+    static var aliases: [String] { get }
+    static var group: String { get }
+    static var permission: AIPermissionCategory? { get }
+    static var isReadAction: Bool { get }
+    static var usage: String { get }
+    static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome
+}
+```
+
+### Adding a New Command in 2 Minutes:
+1. Create `scripts/actions/<group>/<New>Action.swift` implementing `ClipDumpAction`.
+2. Add `<New>Action.self` to `ActionRegistry.all` in `scripts/actions/ActionRegistry.swift`.
+3. Run `./install --fast` — `scripts/build-app.sh` auto-discovers all files under `scripts/` and the command instantly gets alias resolution, Permissions tab mapping, read-inflow bundling, and dynamic in-app documentation under **About → Commands**!
