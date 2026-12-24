@@ -19,11 +19,16 @@ HOST_VER="$(sw_vers -productVersion | awk -F. '{print $1"."($2==""?"0":$2)}')"
 MIN_VER="12.0"
 SWIFT_OPT="${SWIFT_OPT:--O}"
 
-echo "▸ Compiling CLI binary -> bin/clipdump ($ARCH, min macOS $MIN_VER, $SWIFT_OPT)"
-if ! swiftc "$SWIFT_OPT" -target "${ARCH}-apple-macosx${MIN_VER}" "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" "$ROOT_DIR/scripts/devtools.swift" -o "$BIN_DIR/clipdump"; then
+SWIFT_SOURCES=()
+while IFS= read -r swift_file; do
+    SWIFT_SOURCES+=("$swift_file")
+done < <(find "$ROOT_DIR/scripts" -type f -name '*.swift' | sort)
+
+echo "▸ Compiling CLI binary -> bin/clipdump ($ARCH, min macOS $MIN_VER, $SWIFT_OPT, ${#SWIFT_SOURCES[@]} files)"
+if ! swiftc "$SWIFT_OPT" -target "${ARCH}-apple-macosx${MIN_VER}" "${SWIFT_SOURCES[@]}" -o "$BIN_DIR/clipdump"; then
     echo "▸ Fallback: compiling for host macOS $HOST_VER"
     MIN_VER="$HOST_VER"
-    swiftc "$SWIFT_OPT" "$ROOT_DIR/scripts/clipdump.swift" "$ROOT_DIR/scripts/life.swift" "$ROOT_DIR/scripts/devtools.swift" -o "$BIN_DIR/clipdump"
+    swiftc "$SWIFT_OPT" "${SWIFT_SOURCES[@]}" -o "$BIN_DIR/clipdump"
 fi
 chmod +x "$BIN_DIR/clipdump"
 ln -sfn "clipdump" "$BIN_DIR/router"

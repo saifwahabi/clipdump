@@ -1,0 +1,83 @@
+<!doctype html>
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Clipboard Bridge</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="brand">
+          <img class="brand-icon" src="../icons/icon-32.png" alt="" />
+          <div>
+            <div class="title">AI Clipboard Bridge</div>
+            <div class="subtitle">Clip Dump for macOS</div>
+          </div>
+        </div>
+        <div id="site-pill" class="pill pill-muted">
+          <span class="dot"></span>
+          <span id="site-label">Checking…</span>
+        </div>
+      </header>
+
+      <section class="snap-grid">
+        <button id="btn-auto-copy" type="button" class="snap-tile" aria-pressed="true">
+          <div class="tile-top">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="12" height="12" rx="2.5"></rect>
+              <path d="M5 15H4.5A2.5 2.5 0 0 1 2 12.5v-8A2.5 2.5 0 0 1 4.5 2h8A2.5 2.5 0 0 1 15 4.5V5"></path>
+            </svg>
+            <span class="snap-pill">
+              <span class="snap-dot"></span>
+              <span class="snap-label">On</span>
+            </span>
+          </div>
+          <div class="tile-title">Auto-Copy</div>
+          <div class="tile-sub">Last AI response</div>
+        </button>
+
+        <button id="btn-auto-paste" type="button" class="snap-tile" aria-pressed="true">
+          <div class="tile-top">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 4h1.5A2.5 2.5 0 0 1 20 6.5v13a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 19.5v-13A2.5 2.5 0 0 1 6.5 4H8"></path>
+              <rect x="8" y="2" width="8" height="4" rx="1.25"></rect>
+              <path d="M12 10.5v6"></path>
+              <path d="M9.5 14l2.5 2.5 2.5-2.5"></path>
+            </svg>
+            <span class="snap-pill">
+              <span class="snap-dot"></span>
+              <span class="snap-label">On</span>
+            </span>
+          </div>
+          <div class="tile-title">Auto-Paste</div>
+          <div class="tile-sub">Clip Dump @@</div>
+        </button>
+      </section>
+
+      <section class="card">
+        <div class="mode-block">
+          <div class="row-title">Copy Format</div>
+          <div class="segmented segmented-4" role="group" aria-label="Copy format">
+            <button type="button" class="seg-btn" data-mode="commands-only">@@ Only</button>
+            <button type="button" class="seg-btn" data-mode="clipdump">Clip Dump</button>
+            <button type="button" class="seg-btn" data-mode="clipdump-docs">@@docs</button>
+            <button type="button" class="seg-btn" data-mode="markdown">Raw MD</button>
+          </div>
+          <div id="mode-hint" class="mode-hint">
+            Only auto-copies replies that contain ## @@ commands.
+          </div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span id="status-toast" class="status-toast">⌥⇧C Copy · ⌥⇧V Paste</span>
+        <button id="btn-shortcuts" type="button" class="link-btn">Shortcuts…</button>
+      </footer>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
