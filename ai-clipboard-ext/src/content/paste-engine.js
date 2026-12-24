@@ -1,5 +1,6 @@
+```
 (() => {
-  if (globalThis.__aiClipPasteVersion === 3) return;
+  if (globalThis.__aiClipPasteVersion === 4) return;
   if (typeof globalThis.__aiClipPasteCleanup === "function") {
     try {
       globalThis.__aiClipPasteCleanup();
@@ -7,10 +8,11 @@
       // ignore cleanup errors from invalidated context
     }
   }
-  globalThis.__aiClipPasteVersion = 3;
+  globalThis.__aiClipPasteVersion = 4;
   let disposed = false;
 
   const api = globalThis.browser ?? globalThis.chrome;
+  const { DEFAULTS, normalizePrefs, hashText } = globalThis.AIClipProtocol;
   const { getActiveAdapter } = globalThis.AIClipAdapters;
 
   function isExtensionAlive() {
@@ -21,6 +23,9 @@
     }
   }
 
+  let prefs = normalizePrefs(DEFAULTS);
+  let lastAutoPastedHash = "";
+
   function setNativeTextareaValue(el, nextValue) {
     const proto = el.tagName === "INPUT" ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
@@ -29,6 +34,11 @@
     } else {
       el.value = nextValue;
     }
+  }
+
+  function readPromptText(el) {
+    if (!el) return "";
+    return el.isContentEditable ? (el.textContent || "") : (el.value || "");
   }
 
   function insertIntoTextarea(el, text, replaceExisting) {
@@ -43,7 +53,7 @@
       const end = typeof el.selectionEnd === "number" ? el.selectionEnd : cur.length;
       const before = cur.slice(0, start);
       const needsGap = before.length > 0 && !/\s$/.test(before) && !/^\s/.test(text);
-      payload = (needsGap ? "\n" : "") + text;
+      payload = (needsGap ? "\n\n" : "") + text;
       const next = before + payload + cur.slice(end);
       setNativeTextareaValue(el, next);
       const caret = before.length + payload.length;
@@ -72,7 +82,7 @@
 
     const existing = el.textContent || "";
     const needsGap = !replaceExisting && existing.trim().length > 0 && !/\s$/.test(existing) && !/^\s/.test(text);
-    const payload = (needsGap ? "\n" : "") + text;
+    const payload = (needsGap ? "\n\n" : "") + text;
     const beforeLen = existing.length;
 
     let ok = false;
@@ -118,6 +128,16 @@
     return true;
   }
 
+  async function saveStatus(kind, text) {
+    try {
+      await api.storage.local.set({
+        lastActionStatus: { kind, text, ts: Date.now() }
+      });
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   async function resolveClipboardText(explicitText) {
     if (typeof explicitText === "string" && explicitText.length > 0) {
       return explicitText;
@@ -138,26 +158,34 @@
     }
   }
 
-  async function pasteToPrompt({ text, replaceExisting = false }) {
+  async function pasteToPrompt({ text, replaceExisting }) {
     const adapter = getActiveAdapter();
     const promptEl = adapter.getPromptInput?.();
     if (!promptEl) {
+      await saveStatus("err", "No prompt input found");
       return { ok: false, reason: "no-prompt-input", site: adapter.name };
     }
 
     const clipText = await resolveClipboardText(text);
     if (!clipText) {
+      await saveStatus("err", "Clipboard is empty");
       return { ok: false, reason: "empty-clipboard", site: adapter.name };
     }
 
+    const useReplace = typeof replaceExisting === "boolean"
+      ? replaceExisting
+      : prefs.pasteBehavior === "replace";
     const ok = promptEl.isContentEditable
-      ? insertIntoContentEditable(promptEl, clipText, replaceExisting)
-      : insertIntoTextarea(promptEl, clipText, replaceExisting);
+      ? insertIntoContentEditable(promptEl, clipText, useReplace)
+      : insertIntoTextarea(promptEl, clipText, useReplace);
 
+    if (ok) {
+      lastAutoPastedHash = hashText(clipText);
+      await saveStatus("ok", `Pasted ${clipText.length} chars (${useReplace ? "replace" : "append"})`);
+    }
     return { ok, length: clipText.length, site: adapter.name };
   }
 
-  let autoPasteEnabled = false;
   let pollTimer = null;
   let checkInFlight = false;
 
@@ -166,8 +194,9 @@
       globalThis.__aiClipPasteCleanup?.();
       return;
     }
-    if (!autoPasteEnabled || checkInFlight) return;
+    if (!prefs.autoPasteEnabled || checkInFlight) return;
     if (document.visibilityState !== "visible") return;
+    if (prefs.pasteTarget === "focused-tab" && !document.hasFocus()) return;
 
     const adapter = getActiveAdapter();
     if (adapter.isStreaming?.()) return;
@@ -176,14 +205,24 @@
 
     checkInFlight = true;
     try {
-      const res = await api.runtime.sendMessage({ type: "CHECK_AUTO_PASTE" });
-      if (!isExtensionAlive() || !autoPasteEnabled) return;
+      const res = await api.runtime.sendMessage({
+        type: "CHECK_AUTO_PASTE",
+        hasFocus: document.hasFocus()
+      });
+      if (!isExtensionAlive() || !prefs.autoPasteEnabled) return;
       if (res?.ok && res.text) {
-        const isEditable = promptEl.isContentEditable;
-        if (isEditable) {
-          insertIntoContentEditable(promptEl, res.text, false);
-        } else {
-          insertIntoTextarea(promptEl, res.text, false);
+        const h = hashText(res.text);
+        const existing = readPromptText(promptEl);
+        if (h === lastAutoPastedHash || existing.includes(res.text.trim())) {
+          return;
+        }
+        const useReplace = prefs.pasteBehavior === "replace";
+        const ok = promptEl.isContentEditable
+          ? insertIntoContentEditable(promptEl, res.text, useReplace)
+          : insertIntoTextarea(promptEl, res.text, useReplace);
+        if (ok) {
+          lastAutoPastedHash = h;
+          await saveStatus("ok", `Auto-pasted ${res.kind || "dump"} (${useReplace ? "replace" : "append"})`);
         }
       }
     } catch {
@@ -203,9 +242,9 @@
     pollTimer = null;
   }
 
-  function setAutoPaste(next) {
-    autoPasteEnabled = next === true && isExtensionAlive();
-    if (autoPasteEnabled) {
+  function applyPrefs(nextRaw) {
+    prefs = normalizePrefs(nextRaw);
+    if (prefs.autoPasteEnabled && isExtensionAlive()) {
       startWatcher();
     } else {
       stopWatcher();
@@ -217,7 +256,7 @@
       globalThis.__aiClipPasteCleanup?.();
       return;
     }
-    if (autoPasteEnabled) setTimeout(checkClipboardForAutoPaste, 180);
+    if (prefs.autoPasteEnabled) setTimeout(checkClipboardForAutoPaste, 180);
   };
 
   const onVisibilityChange = () => {
@@ -225,14 +264,14 @@
       globalThis.__aiClipPasteCleanup?.();
       return;
     }
-    if (autoPasteEnabled && document.visibilityState === "visible") {
+    if (prefs.autoPasteEnabled && document.visibilityState === "visible") {
       setTimeout(checkClipboardForAutoPaste, 180);
     }
   };
 
   globalThis.__aiClipPasteCleanup = () => {
     disposed = true;
-    autoPasteEnabled = false;
+    prefs = { ...prefs, autoPasteEnabled: false };
     stopWatcher();
     window.removeEventListener("focus", onWindowFocus);
     document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -242,47 +281,46 @@
   document.addEventListener("visibilitychange", onVisibilityChange);
 
   api.storage.local
-    .get({ autoPasteClipDump: true })
+    .get(DEFAULTS)
     .then((res) => {
-      if (isExtensionAlive()) setAutoPaste(res.autoPasteClipDump === true);
+      if (isExtensionAlive()) applyPrefs(res);
     })
-    .catch(() => setAutoPaste(false));
+    .catch(() => applyPrefs({ ...DEFAULTS, autoPasteEnabled: false }));
 
   api.storage.onChanged.addListener((changes, area) => {
     if (!isExtensionAlive()) {
       globalThis.__aiClipPasteCleanup?.();
       return;
     }
-    if (area === "local" && changes.autoPasteClipDump) {
-      setAutoPaste(changes.autoPasteClipDump.newValue === true);
+    if (area !== "local") return;
+    const next = { ...prefs };
+    for (const [k, v] of Object.entries(changes)) {
+      if (k in next || k === "autoPasteClipDump" || k === "replaceOnPaste") {
+        next[k] = v.newValue;
+      }
     }
+    applyPrefs(next);
   });
 
   api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!isExtensionAlive()) return false;
     if (msg?.type === "SYNC_SETTINGS" && msg.settings) {
-      if (typeof msg.settings.autoPasteClipDump === "boolean") {
-        setAutoPaste(msg.settings.autoPasteClipDump === true);
-      }
+      applyPrefs({ ...prefs, ...msg.settings });
       sendResponse({ ok: true });
       return false;
     }
 
     if (msg?.type === "SET_AUTO_PASTE") {
-      setAutoPaste(msg.enabled === true);
+      applyPrefs({ ...prefs, autoPasteEnabled: msg.enabled === true });
       sendResponse({ ok: true });
       return false;
     }
 
     if (msg?.type === "TRIGGER_PASTE_FROM_CLIPBOARD") {
-      api.storage.local
-        .get({ replaceOnPaste: false })
-        .then((prefs) =>
-          pasteToPrompt({
-            text: msg.text,
-            replaceExisting: typeof msg.replaceExisting === "boolean" ? msg.replaceExisting : Boolean(prefs.replaceOnPaste)
-          })
-        )
+      pasteToPrompt({
+        text: msg.text,
+        replaceExisting: typeof msg.replaceExisting === "boolean" ? msg.replaceExisting : undefined
+      })
         .then((res) => sendResponse(res))
         .catch(() => sendResponse({ ok: false, reason: "paste-failed" }));
       return true;
@@ -290,3 +328,4 @@
     return false;
   });
 })();
+```

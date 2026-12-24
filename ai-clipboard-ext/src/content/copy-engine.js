@@ -1,5 +1,6 @@
+```
 (() => {
-  if (globalThis.__aiClipEngineVersion === 5) return;
+  if (globalThis.__aiClipEngineVersion === 6) return;
   if (typeof globalThis.__aiClipCleanup === "function") {
     try {
       globalThis.__aiClipCleanup();
@@ -7,36 +8,32 @@
       // ignore cleanup errors from invalidated context
     }
   }
-  globalThis.__aiClipEngineVersion = 5;
+  globalThis.__aiClipEngineVersion = 6;
   let disposed = false;
-  let autoCopyAllowed = false;
 
-  const apiRef = globalThis.browser ?? globalThis.chrome;
+  const api = globalThis.browser ?? globalThis.chrome;
   function isExtensionAlive() {
     try {
-      return !disposed && Boolean(apiRef?.runtime?.id);
+      return !disposed && Boolean(api?.runtime?.id);
     } catch {
       return false;
     }
   }
 
-  const api = globalThis.browser ?? globalThis.chrome;
-  const { toMarkdown, selectionToMarkdown } = globalThis.AIClipMarkdown;
-  const { getActiveAdapter, findTurnContaining } = globalThis.AIClipAdapters;
+  const {
+    DEFAULTS,
+    sanitizeForClipDump,
+    hasClipDumpFrames,
+    makeFence,
+    normalizePrefs
+  } = globalThis.AIClipProtocol;
+  const { selectionToMarkdown } = globalThis.AIClipMarkdown;
+  const { getActiveAdapter, findTurnContaining, extractTurnMarkdown } = globalThis.AIClipAdapters;
   const { createAutoCopyDetector } = globalThis.AIClipDetector;
 
+  let prefs = normalizePrefs(DEFAULTS);
   let lastPointerTarget = null;
   let lastFocusedTarget = null;
-  let currentCopyFormat = "clipdump";
-
-  function sanitizeForClipDump(text) {
-    return String(text || "")
-      .replace(/[\u200B-\u200D\uFEFF]/g, "")
-      .replace(/\r\n?/g, "\n")
-      .replace(/\u00A0/g, " ")
-      .replace(/[ \t]+\n/g, "\n")
-      .trim();
-  }
 
   function buildClipDumpDocsFrame(text, siteName) {
     const clean = sanitizeForClipDump(text);
@@ -52,16 +49,16 @@
       .replace(/^-|-$/g, "")
       .slice(0, 32) || "reply";
     const header = "## " + "@@docs: dump/" + date + "_" + siteSlug + "-" + firstLine + ".md";
+    if (hasClipDumpFrames(clean)) {
+      const fence = makeFence(clean, 4);
+      return `${header}\n\n${fence}markdown\n${clean}\n${fence}`;
+    }
     return `${header}\n\n${clean}`;
   }
 
-  function hasClipDumpFrames(text) {
-    return /(?:^|\n)\s*(?:#{1,6}\s*)?@@[a-z\u00C0-\u024F]/i.test(text || "");
-  }
-
   function formatOutput(rawMd, siteName, modeOverride) {
-    const mode = modeOverride || currentCopyFormat || "clipdump";
-    if (mode === "markdown") return rawMd;
+    const mode = modeOverride || prefs.copyFormat || DEFAULTS.copyFormat;
+    if (mode === "markdown") return String(rawMd || "").replace(/\r\n?/g, "\n").trim();
     const cleaned = sanitizeForClipDump(rawMd);
     if (mode === "clipdump-docs") {
       return buildClipDumpDocsFrame(cleaned, siteName);
@@ -83,40 +80,60 @@
     }
     lastFocusedTarget = e.target;
   };
+  const onScroll = () => {
+    // Clear stale hover target on scroll so manual copy won't grab an old turn
+    lastPointerTarget = null;
+  };
 
   document.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
   document.addEventListener("focusin", onFocusIn, { passive: true, capture: true });
+  window.addEventListener("scroll", onScroll, { passive: true, capture: true });
 
   function resolveTargetMarkdown() {
     const adapter = getActiveAdapter();
+    const targetMode = prefs.copyTarget || DEFAULTS.copyTarget;
 
-    // 1. Exact user highlight / text selection
-    const selection = window.getSelection();
-    if (selection && !selection.isCollapsed && selection.toString().trim()) {
-      const selectedMd = selectionToMarkdown(selection);
-      if (selectedMd) return { text: selectedMd, source: "selection", site: adapter.name };
+    // 1. Exact user highlight / selection (unless explicitly last-only)
+    if (targetMode !== "last-only") {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && selection.toString().trim()) {
+        const selectedMd = selectionToMarkdown(selection);
+        if (selectedMd) return { text: selectedMd, source: "selection", site: adapter.name };
+      }
     }
 
-    // 2. "The thing you're on": hovered or focused assistant reply turn
-    const hoveredTurn =
-      findTurnContaining(lastPointerTarget, adapter) ||
-      findTurnContaining(lastFocusedTarget, adapter) ||
-      findTurnContaining(document.activeElement, adapter);
+    // 2. Hovered or focused assistant reply (only in "hover" mode)
+    if (targetMode === "hover") {
+      const hoveredTurn =
+        findTurnContaining(lastPointerTarget, adapter) ||
+        findTurnContaining(lastFocusedTarget, adapter) ||
+        findTurnContaining(document.activeElement, adapter);
 
-    if (hoveredTurn) {
-      const md = toMarkdown(adapter.getContentElement(hoveredTurn));
-      if (md) return { text: md, source: "hovered-turn", site: adapter.name };
+      if (hoveredTurn) {
+        const md = extractTurnMarkdown(hoveredTurn, adapter);
+        if (md) return { text: md, source: "hovered-turn", site: adapter.name };
+      }
     }
 
-    // 3. Fallback: latest assistant reply
+    // 3. Latest assistant reply
     const turns = adapter.getTurns();
     if (turns.length > 0) {
       const lastTurn = turns[turns.length - 1];
-      const md = toMarkdown(adapter.getContentElement(lastTurn));
+      const md = extractTurnMarkdown(lastTurn, adapter);
       if (md) return { text: md, source: "last-reply", site: adapter.name };
     }
 
     return { text: "", source: "none", site: adapter.name };
+  }
+
+  async function saveStatus(patch) {
+    try {
+      await api.storage.local.set({
+        lastActionStatus: { ...patch, ts: Date.now() }
+      });
+    } catch {
+      // ignore storage errors
+    }
   }
 
   async function saveLastMeta(text, source, site) {
@@ -138,28 +155,29 @@
   async function writeClipboard(text, source, site) {
     if (!text || !isExtensionAlive()) {
       if (!isExtensionAlive()) globalThis.__aiClipCleanup?.();
-      return false;
+      return { ok: false, reason: "empty-or-disposed" };
     }
-    if (source === "auto-finish" && !autoCopyAllowed) {
-      return false;
+    if (source === "auto-finish" && !prefs.autoCopyEnabled) {
+      return { ok: false, reason: "auto-copy-disabled" };
     }
 
     if (document.hasFocus() && navigator.clipboard?.writeText) {
       try {
-        if (!isExtensionAlive() || (source === "auto-finish" && !autoCopyAllowed)) {
-          return false;
+        if (!isExtensionAlive() || (source === "auto-finish" && !prefs.autoCopyEnabled)) {
+          return { ok: false, reason: "auto-copy-disabled" };
         }
         await navigator.clipboard.writeText(text);
         await saveLastMeta(text, source, site);
+        await saveStatus({ kind: "ok", text: `Copied ${text.length} chars (${source})` });
         api.runtime.sendMessage({ type: "COPY_SUCCEEDED", text, length: text.length, source }).catch(() => {});
-        return true;
+        return { ok: true, method: "navigator" };
       } catch {
         // Fall through to background / offscreen clipboard write
       }
     }
 
-    if (source === "auto-finish" && (disposed || !autoCopyAllowed)) {
-      return false;
+    if (source === "auto-finish" && (disposed || !prefs.autoCopyEnabled)) {
+      return { ok: false, reason: "auto-copy-disabled" };
     }
     try {
       const res = await api.runtime.sendMessage({
@@ -169,42 +187,46 @@
       });
       if (res?.ok) {
         await saveLastMeta(text, source, site);
+        await saveStatus({ kind: "ok", text: `Copied ${text.length} chars (${source})` });
+        return { ok: true, method: "background" };
       }
-      return Boolean(res?.ok);
-    } catch {
-      return false;
+      const reason = res?.reason || "clipboard-write-failed";
+      await saveStatus({ kind: "err", text: `Copy failed: ${reason}` });
+      return { ok: false, reason };
+    } catch (err) {
+      await saveStatus({ kind: "err", text: "Copy failed: background unavailable" });
+      return { ok: false, reason: err?.message || "runtime-error" };
     }
   }
 
-  function applyAutoCopyFlag(val) {
-    autoCopyAllowed = val === true;
-    detector.setEnabled(autoCopyAllowed);
+  function applyPrefs(nextRaw) {
+    prefs = normalizePrefs(nextRaw);
+    detector.setEnabled(prefs.autoCopyEnabled);
   }
 
   const detector = createAutoCopyDetector({
     getAdapter: getActiveAdapter,
-    extractMarkdown: (el) => toMarkdown(el),
+    extractTurn: extractTurnMarkdown,
     isAlive: isExtensionAlive,
     onFinishedReply: async (rawMd, siteName) => {
-      if (!isExtensionAlive() || !autoCopyAllowed) {
+      if (!isExtensionAlive() || !prefs.autoCopyEnabled) {
         if (!isExtensionAlive()) globalThis.__aiClipCleanup?.();
         return;
       }
-      let prefs;
+      let stored;
       try {
-        prefs = await api.storage.local.get({ autoCopyEnabled: false, copyFormat: "clipdump" });
+        stored = await api.storage.local.get(DEFAULTS);
       } catch {
         globalThis.__aiClipCleanup?.();
         return;
       }
-      if (prefs.autoCopyEnabled !== true || !isExtensionAlive() || !autoCopyAllowed) {
-        applyAutoCopyFlag(false);
-        return;
-      }
-      const mode = prefs.copyFormat || "clipdump";
-      currentCopyFormat = mode;
+      applyPrefs(stored);
+      if (!prefs.autoCopyEnabled || !isExtensionAlive()) return;
+
+      const mode = prefs.copyFormat;
       const cleaned = sanitizeForClipDump(rawMd);
       if (mode === "commands-only" && !hasClipDumpFrames(cleaned)) {
+        await saveStatus({ kind: "", text: "Skipped auto-copy (no @@ frames)" });
         return;
       }
       const formatted = formatOutput(rawMd, siteName, mode);
@@ -214,28 +236,29 @@
 
   globalThis.__aiClipCleanup = () => {
     disposed = true;
-    autoCopyAllowed = false;
+    prefs = { ...prefs, autoCopyEnabled: false };
     detector.setEnabled(false);
     document.removeEventListener("pointermove", onPointerMove, true);
     document.removeEventListener("focusin", onFocusIn, true);
+    window.removeEventListener("scroll", onScroll, true);
   };
 
-  api.storage.local.get({ autoCopyEnabled: true, copyFormat: "clipdump" }).then((res) => {
+  api.storage.local.get(DEFAULTS).then((res) => {
     if (disposed) return;
-    currentCopyFormat = res.copyFormat || "clipdump";
-    applyAutoCopyFlag(res.autoCopyEnabled === true);
+    applyPrefs(res);
   }).catch(() => {
-    if (!disposed) applyAutoCopyFlag(false);
+    if (!disposed) applyPrefs({ ...DEFAULTS, autoCopyEnabled: false });
   });
 
   api.storage.onChanged.addListener((changes, area) => {
     if (disposed || area !== "local") return;
-    if (changes.autoCopyEnabled) {
-      applyAutoCopyFlag(changes.autoCopyEnabled.newValue === true);
+    const next = { ...prefs };
+    for (const [k, v] of Object.entries(changes)) {
+      if (k in next || k === "autoPasteClipDump" || k === "replaceOnPaste") {
+        next[k] = v.newValue;
+      }
     }
-    if (changes.copyFormat) {
-      currentCopyFormat = changes.copyFormat.newValue || "clipdump";
-    }
+    applyPrefs(next);
   });
 
   api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -256,39 +279,36 @@
       const adapter = getActiveAdapter();
       const target = resolveTargetMarkdown();
       if (!target.text) {
+        saveStatus({ kind: "err", text: "No AI reply found to copy" });
         sendResponse({ ok: false, reason: "no-reply-found" });
         return false;
       }
       detector.markCopied(target.text);
       const formatted = formatOutput(target.text, target.site || adapter.name, msg.modeOverride);
-      writeClipboard(formatted, target.source, target.site || adapter.name).then((ok) =>
-        sendResponse({ ok, source: target.source, length: formatted.length })
-      );
+      writeClipboard(formatted, target.source, target.site || adapter.name)
+        .then((res) => sendResponse({ ok: res.ok, reason: res.reason, source: target.source, length: formatted.length }))
+        .catch((err) => sendResponse({ ok: false, reason: err?.message || "copy-error" }));
       return true;
     }
 
     if (msg?.type === "SYNC_SETTINGS" && msg.settings) {
-      if (typeof msg.settings.autoCopyEnabled === "boolean") {
-        applyAutoCopyFlag(msg.settings.autoCopyEnabled === true);
-      }
-      if (typeof msg.settings.copyFormat === "string" && msg.settings.copyFormat) {
-        currentCopyFormat = msg.settings.copyFormat;
-      }
+      applyPrefs({ ...prefs, ...msg.settings });
       sendResponse({ ok: true });
       return false;
     }
 
     if (msg?.type === "SET_AUTO_COPY") {
-      applyAutoCopyFlag(msg.enabled === true);
+      applyPrefs({ ...prefs, autoCopyEnabled: msg.enabled === true });
       sendResponse({ ok: true });
       return false;
     }
 
     if (msg?.type === "SET_COPY_FORMAT" && msg.copyFormat) {
-      currentCopyFormat = String(msg.copyFormat);
+      applyPrefs({ ...prefs, copyFormat: String(msg.copyFormat) });
       sendResponse({ ok: true });
       return false;
     }
     return false;
   });
 })();
+```
