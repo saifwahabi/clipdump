@@ -1,5 +1,21 @@
+```
 (() => {
-  if (globalThis.AIClipMarkdown) return;
+  if (globalThis.__aiClipMarkdownVer === 2 && globalThis.AIClipMarkdown) return;
+  globalThis.__aiClipMarkdownVer = 2;
+
+  const { makeFence, makeInlineCode } = globalThis.AIClipProtocol || {
+    makeFence: (code) => {
+      const m = String(code || "").match(/`+/g) || [];
+      const max = m.reduce((a, b) => Math.max(a, b.length), 0);
+      return "`".repeat(Math.max(3, max + 1));
+    },
+    makeInlineCode: (txt) => {
+      const s = String(txt || "");
+      const m = s.match(/`+/g) || [];
+      const tick = "`".repeat(m.reduce((a, b) => Math.max(a, b.length), 0) + 1);
+      return s.startsWith("`") || s.endsWith("`") ? `${tick} ${s} ${tick}` : `${tick}${s}${tick}`;
+    }
+  };
 
   const IGNORED_TAGS = new Set([
     "BUTTON",
@@ -13,6 +29,21 @@
     "MAT-ICON",
     "MS-THOUGHT-CHUNK"
   ]);
+
+  const CODE_JUNK_SELECTOR = [
+    "button",
+    "[role='button']",
+    "svg",
+    ".hljs-ln-numbers",
+    ".hljs-ln-n",
+    ".line-number",
+    ".line-numbers-rows",
+    ".gutter",
+    "td.rouge-gutter",
+    "[data-line-number]::before",
+    ".code-block-header",
+    ".code-header"
+  ].filter((s) => !s.includes("::")).join(", ");
 
   function isIgnoredElement(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
@@ -39,7 +70,7 @@
     if (!ann) return null;
     const tex = (ann.textContent || "").trim();
     if (!tex) return null;
-    const isDisplay = el.classList?.contains("katex-display") || el.tagName === "MJX-CONTAINER" && el.getAttribute("display") === "true";
+    const isDisplay = el.classList?.contains("katex-display") || (el.tagName === "MJX-CONTAINER" && el.getAttribute("display") === "true");
     return isDisplay ? `\n\n$$\n${tex}\n$$\n\n` : `$${tex}$`;
   }
 
@@ -48,10 +79,9 @@
     const match = classSource.match(/(?:language|lang)-([a-z0-9_+-]+)/i);
     if (match) return match[1].toLowerCase();
 
-    // Check common UI code-block headers (e.g. ChatGPT / Claude / DeepSeek top bar)
-    const header = preEl?.querySelector(":scope > div:first-child");
-    if (header && !header.contains(codeEl)) {
-      const label = (header.textContent || "").replace(/copy code|copy|copied|edit|wrap/gi, "").trim();
+    const header = preEl?.querySelector(":scope > div:first-child, :scope > .code-block-header, :scope > .code-header");
+    if (header && (!codeEl || !header.contains(codeEl))) {
+      const label = (header.textContent || "").replace(/copy code|copy|copied|edit|wrap|download/gi, "").trim();
       if (label && /^[a-z0-9_+-]{1,20}$/i.test(label)) {
         return label.toLowerCase();
       }
@@ -59,17 +89,40 @@
     return "";
   }
 
+  function extractCodeTextFromNode(node) {
+    if (!node) return "";
+    if (node.nodeType === Node.TEXT_NODE) {
+      return (node.nodeValue || "").replace(/\u00A0/g, " ");
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return "";
+    const el = node;
+    if (el.tagName === "BR") return "\n";
+    let out = "";
+    for (const child of el.childNodes) {
+      out += extractCodeTextFromNode(child);
+    }
+    if (el.tagName === "TR" || el.tagName === "DIV" || el.classList?.contains("code-line")) {
+      if (!out.endsWith("\n")) out += "\n";
+    }
+    return out;
+  }
+
   function extractCodeText(codeEl, preEl) {
     const target = codeEl || preEl;
     if (!target) return "";
-    // Clone and strip any copy/edit buttons inside the code block
     const clone = target.cloneNode(true);
-    clone.querySelectorAll?.("button, [role='button'], svg").forEach((n) => n.remove());
+    clone.querySelectorAll?.(CODE_JUNK_SELECTOR).forEach((n) => n.remove());
     if (!codeEl) {
       const header = clone.querySelector?.(":scope > div:first-child");
-      if (header && /copy/i.test(header.textContent || "")) header.remove();
+      if (header && /copy|download|wrap/i.test(header.textContent || "") && (header.textContent || "").length < 48) {
+        header.remove();
+      }
     }
-    return (clone.textContent || "").replace(/\u00A0/g, " ").replace(/\n$/, "");
+    const text = extractCodeTextFromNode(clone)
+      .replace(/[\u200B-\u200D\uFEFF]/g, "")
+      .replace(/\r\n?/g, "\n")
+      .replace(/\n$/, "");
+    return text;
   }
 
   function serializeChildren(node, ctx) {
@@ -90,9 +143,9 @@
       const prefix = ordered ? `${idx++}. ` : "- ";
       const inner = serializeChildren(child, { ...ctx, listDepth: ctx.listDepth + 1 })
         .replace(/^\[( |x)\]\s+/i, "[$1] ")
-        .trim();
+        .replace(/^\n+|\n+$/g, "");
       const lines = inner.split("\n");
-      const first = lines.shift() || "";
+      const first = (lines.shift() || "").trimStart();
       out += `${indent}${prefix}${first}\n`;
       for (const line of lines) {
         out += line ? `${indent}  ${line}\n` : "\n";
@@ -121,6 +174,10 @@
 
     const formatLine = (cells) => `| ${cells.join(" | ")} |`;
     return `\n\n${[formatLine(header), formatLine(divider), ...body.map(formatLine)].join("\n")}\n\n`;
+  }
+
+  function trimBlankEdges(str) {
+    return String(str || "").replace(/^\n+/, "").replace(/[ \t\n]+$/, "");
   }
 
   function serializeNode(node, ctx = { listDepth: 0, inlineOnly: false }) {
@@ -158,18 +215,18 @@
       const codeEl = el.querySelector("code");
       const lang = detectCodeLang(el, codeEl);
       const code = extractCodeText(codeEl, el);
-      const fence = code.includes("```") ? "````" : "```";
+      const fence = makeFence(code, 3);
       return `\n\n${fence}${lang}\n${code}\n${fence}\n\n`;
     }
 
     if (tag === "CODE") {
       const text = (el.textContent || "").replace(/\u00A0/g, " ");
       if (text.includes("\n")) {
-        const fence = text.includes("```") ? "````" : "```";
-        return `\n\n${fence}\n${text.replace(/\n$/, "")}\n${fence}\n\n`;
+        const clean = text.replace(/\n$/, "");
+        const fence = makeFence(clean, 3);
+        return `\n\n${fence}\n${clean}\n${fence}\n\n`;
       }
-      const tick = text.includes("`") ? "``" : "`";
-      return `${tick}${text}${tick}`;
+      return makeInlineCode(text);
     }
 
     if (/^H[1-6]$/.test(tag)) {
@@ -202,7 +259,7 @@
     }
 
     if (tag === "BLOCKQUOTE") {
-      const inner = serializeChildren(el, ctx).trim();
+      const inner = trimBlankEdges(serializeChildren(el, ctx));
       if (!inner) return "";
       const quoted = inner
         .split("\n")
@@ -216,8 +273,9 @@
     if (tag === "TABLE") return serializeTable(el, ctx);
 
     if (tag === "P") {
-      const text = serializeChildren(el, ctx).trim();
-      return text ? `${text}\n\n` : "";
+      // Preserve intentional leading indentation on multi-line paragraphs/commands
+      const text = trimBlankEdges(serializeChildren(el, ctx));
+      return text.trim() ? `${text}\n\n` : "";
     }
 
     if (tag === "DIV" || tag === "SECTION" || tag === "ARTICLE") {
@@ -233,9 +291,20 @@
     if (!root) return "";
     const raw = serializeNode(root, { listDepth: 0, inlineOnly: false });
     return raw
-      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\r\n?/g, "\n")
       .replace(/\n{3,}/g, "\n\n")
-      .trim();
+      .replace(/^\n+|\n+$/g, "");
+  }
+
+  function toMarkdownMulti(elements) {
+    if (!elements || !elements.length) return "";
+    if (elements.length === 1) return toMarkdown(elements[0]);
+    const parts = [];
+    for (const el of elements) {
+      const md = toMarkdown(el);
+      if (md) parts.push(md);
+    }
+    return parts.join("\n\n");
   }
 
   function selectionToMarkdown(selection) {
@@ -251,8 +320,9 @@
       if (plain.includes("\n")) {
         const codeEl = preAncestor.querySelector("code");
         const lang = detectCodeLang(preAncestor, codeEl);
-        const fence = plain.includes("```") ? "````" : "```";
-        return `${fence}${lang}\n${plain.replace(/\n$/, "")}\n${fence}`;
+        const body = plain.replace(/\n$/, "");
+        const fence = makeFence(body, 3);
+        return `${fence}${lang}\n${body}\n${fence}`;
       }
       return plain.trim();
     }
@@ -262,5 +332,6 @@
     return md || selection.toString().trim();
   }
 
-  globalThis.AIClipMarkdown = { toMarkdown, selectionToMarkdown };
+  globalThis.AIClipMarkdown = { toMarkdown, toMarkdownMulti, selectionToMarkdown };
 })();
+```
