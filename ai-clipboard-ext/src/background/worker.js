@@ -1,4 +1,3 @@
-```
 if (!globalThis.AIClipProtocol && typeof importScripts === "function") {
   importScripts("../core/protocol.js");
 }
@@ -401,4 +400,3 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   return false;
 });
-```

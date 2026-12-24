@@ -1,4 +1,3 @@
-```
 import Foundation
 
 enum CalendarConflictsAction: ClipDumpAction {
@@ -19,4 +18,3 @@ enum CalendarConflictsAction: ClipDumpAction {
         return FrameOutcome(ok: true, badge: "CAL", target: res.summary, detail: "copied", clipboardOutput: res.payload)
     }
 }
-```

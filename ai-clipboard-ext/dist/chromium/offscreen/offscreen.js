@@ -17,11 +17,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!ok && navigator.clipboard?.writeText) {
       navigator.clipboard
         .writeText(text)
-        .then(() => sendResponse({ ok: true }))
-        .catch(() => sendResponse({ ok: false }));
+        .then(() => {
+          area.value = "";
+          sendResponse({ ok: true });
+        })
+        .catch(() => {
+          area.value = "";
+          sendResponse({ ok: false });
+        });
       return true;
     }
 
+    area.value = "";
     sendResponse({ ok });
     return false;
   }
@@ -39,6 +46,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     } catch {
       ok = false;
     }
+    area.value = "";
 
     if ((!ok || !pasted) && navigator.clipboard?.readText) {
       navigator.clipboard

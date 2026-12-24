@@ -1,15 +1,57 @@
 import Foundation
 import AppKit
 
-func stripOptionalCodeFence(_ raw: String) -> String {
+struct ParsedCommandSpec {
+    let label: String
+    let command: String
+    let runtimeLabel: String
+    let interpreterExe: String
+    let interpreterArgs: [String]
+    let scriptExt: String
+    let runAsFile: Bool
+    let workDir: URL
+    let relativeCwd: String
+    let timeoutSeconds: TimeInterval?
+    let extraEnv: [String: String]
+    let forceCopy: Bool
+    let forceQuiet: Bool
+    let allowFail: Bool
+    let parseError: String
+}
+
+struct CommandRunResult {
+    let exitCode: Int32
+    let stdout: String
+    let stderr: String
+    let output: String
+    let timedOut: Bool
+    let elapsedMs: Int
+}
+
+func stripOptionalCodeFenceWithLang(_ raw: String) -> (code: String, lang: String, wasFenced: Bool) {
     let lines = raw.components(separatedBy: "\n")
-    guard lines.count >= 2 else { return raw.trimmingCharacters(in: .whitespacesAndNewlines) }
-    let first = lines.first!.trimmingCharacters(in: .whitespaces)
-    let last = lines.last!.trimmingCharacters(in: .whitespaces)
-    if (first.hasPrefix("```") && last.hasPrefix("```")) || (first.hasPrefix("~~~") && last.hasPrefix("~~~")) {
-        return lines.dropFirst().dropLast().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard lines.count >= 2 else {
+        return (raw.trimmingCharacters(in: .whitespacesAndNewlines), "", false)
     }
-    return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let firstTrimmed = lines.first!.trimmingCharacters(in: .whitespaces)
+    let fenceChars = firstTrimmed.prefix { $0 == "`" || $0 == "~" }
+    guard fenceChars.count >= 3 else {
+        return (raw.trimmingCharacters(in: .whitespacesAndNewlines), "", false)
+    }
+    let fChar = fenceChars.first!
+    let fLen = fenceChars.count
+    let lang = String(firstTrimmed.dropFirst(fLen)).trimmingCharacters(in: .whitespaces).lowercased()
+    let lastTrimmed = lines.last!.trimmingCharacters(in: .whitespaces)
+    let closesCleanly = lastTrimmed.count >= fLen && lastTrimmed.allSatisfy { $0 == fChar }
+    guard closesCleanly else {
+        return (raw.trimmingCharacters(in: .whitespacesAndNewlines), "", false)
+    }
+    let inner = lines.dropFirst().dropLast().joined(separator: "\n")
+    return (inner.trimmingCharacters(in: .newlines), lang, true)
+}
+
+func stripOptionalCodeFence(_ raw: String) -> String {
+    return stripOptionalCodeFenceWithLang(raw).code.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
 func extractCommandText(ctx: FrameContext) -> String {
@@ -21,11 +63,208 @@ func extractCommandText(ctx: FrameContext) -> String {
     return head.isEmpty ? body : head
 }
 
+private func resolveCommandRuntime(_ rawLang: String) -> (label: String, exe: String, args: [String], ext: String, runAsFile: Bool)? {
+    switch rawLang.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "", "sh", "zsh", "shell":
+        return ("zsh", "/bin/zsh", ["-lc"], "zsh", false)
+    case "bash":
+        return ("bash", "/bin/bash", ["-lc"], "sh", false)
+    case "py", "python", "python3":
+        return ("python3", "/usr/bin/env", ["python3"], "py", true)
+    case "js", "node", "mjs", "javascript":
+        return ("node", "/usr/bin/env", ["node"], "js", true)
+    case "swift":
+        return ("swift", "/usr/bin/env", ["swift"], "swift", true)
+    default:
+        return nil
+    }
+}
+
+private func resolveSafeWorkDir(root: URL, rawCwd: String) -> (url: URL, rel: String)? {
+    let clean = rawCwd.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty, clean != "." else { return (root, ".") }
+    if clean.hasPrefix("/") || clean.hasPrefix("~") { return nil }
+    let parts = clean.components(separatedBy: "/").filter { !$0.isEmpty }
+    if parts.contains("..") { return nil }
+    let candidate = root.appendingPathComponent(parts.joined(separator: "/"), isDirectory: true).standardizedFileURL
+    let stdRoot = root.standardizedFileURL.path
+    guard candidate.path == stdRoot || candidate.path.hasPrefix(stdRoot + "/") else { return nil }
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir), isDir.boolValue else { return nil }
+    return (candidate, parts.joined(separator: "/"))
+}
+
+private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: String, forceCopy: Bool, forceQuiet: Bool, allowFail: Bool, timeoutSeconds: TimeInterval?) {
+    var forceCopy = false
+    var forceQuiet = false
+    var allowFail = false
+    var timeoutSeconds: TimeInterval? = nil
+
+    func applyToken(_ rawTok: String) {
+        let low = rawTok.trimmingCharacters(in: .whitespaces).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        if low == "copy" || low == "copier" { forceCopy = true }
+        else if low == "quiet" || low == "nocopy" || low == "no-copy" { forceQuiet = true }
+        else if low == "allow-fail" || low == "allowfail" || low == "ignore-exit" { allowFail = true }
+        else if low.hasPrefix("timeout="), let val = Double(low.dropFirst("timeout=".count)), val > 0 {
+            timeoutSeconds = min(600, max(1, val))
+        }
+    }
+
+    if !tag.isEmpty {
+        for tok in tag.components(separatedBy: CharacterSet.whitespacesAndNewlines) where !tok.isEmpty {
+            applyToken(tok)
+        }
+    }
+
+    var clean = rawRest
+    let rx = try! NSRegularExpression(pattern: #"(?i)(?:^|\s)#(copy|copier|quiet|nocopy|no-copy|allow-fail|allowfail|ignore-exit|timeout=[0-9]+(?:\.[0-9]+)?)(?=\s|$)"#)
+    let matches = rx.matches(in: clean, range: NSRange(clean.startIndex..., in: clean)).reversed()
+    for m in matches {
+        if m.range(at: 1).location != NSNotFound {
+            applyToken((clean as NSString).substring(with: m.range(at: 1)))
+        }
+        if let r = Range(m.range, in: clean) {
+            clean.removeSubrange(r)
+        }
+    }
+    return (clean.trimmingCharacters(in: .whitespacesAndNewlines), forceCopy, forceQuiet, allowFail, timeoutSeconds)
+}
+
+func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
+    let flagRes = parseCommandFlags(rawRest: ctx.rawRest, tag: ctx.tag)
+    let head = flagRes.cleanRest
+    let rawBodyLines = ctx.body.components(separatedBy: "\n")
+
+    var cwdRaw = ""
+    var runtimeOverride = ""
+    var timeoutSeconds = flagRes.timeoutSeconds
+    var extraEnv: [String: String] = [:]
+    var allowFail = flagRes.allowFail
+    var forceCopy = flagRes.forceCopy
+    var forceQuiet = flagRes.forceQuiet
+    var scriptLines: [String] = []
+    var bodyStarted = false
+
+    let blockedEnvPrefixes = ["DYLD_", "LD_"]
+    let blockedEnvExact: Set<String> = ["PATH", "IFS", "BASH_ENV", "ENV", "SHELLOPTS"]
+
+    for line in rawBodyLines {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if !bodyStarted {
+            if trimmed.isEmpty { continue }
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                bodyStarted = true
+                scriptLines.append(line)
+                continue
+            }
+            if let colon = trimmed.firstIndex(of: ":") {
+                let k = String(trimmed[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
+                let v = String(trimmed[trimmed.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+                if k == "cwd" || k == "dir" {
+                    cwdRaw = v; continue
+                } else if k == "timeout" {
+                    let num = v.replacingOccurrences(of: "s", with: "").trimmingCharacters(in: .whitespaces)
+                    if let d = Double(num), d > 0 { timeoutSeconds = min(600, max(1, d)) }
+                    continue
+                } else if k == "lang" || k == "runtime" || k == "shell" {
+                    runtimeOverride = v; continue
+                } else if k == "copy" {
+                    let b = ["true", "1", "yes", "oui"].contains(v.lowercased())
+                    if b { forceCopy = true } else { forceQuiet = true }
+                    continue
+                } else if k == "allow_fail" || k == "allow-fail" {
+                    allowFail = ["true", "1", "yes", "oui"].contains(v.lowercased())
+                    continue
+                } else if k == "env", let eq = v.firstIndex(of: "=") {
+                    let ek = String(v[..<eq]).trimmingCharacters(in: .whitespaces)
+                    let ev = String(v[v.index(after: eq)...])
+                    let up = ek.uppercased()
+                    let isSafeKey = ek.range(of: #"^[A-Za-z_][A-Za-z0-9_]*$"#, options: .regularExpression) != nil
+                        && !blockedEnvExact.contains(up)
+                        && !blockedEnvPrefixes.contains(where: { up.hasPrefix($0) })
+                    if isSafeKey { extraEnv[ek] = ev }
+                    continue
+                }
+            }
+            bodyStarted = true
+        }
+        scriptLines.append(line)
+    }
+
+    let fencedBody = stripOptionalCodeFenceWithLang(scriptLines.joined(separator: "\n"))
+    let bodyCode = fencedBody.code
+    let detectedLang = !runtimeOverride.isEmpty ? runtimeOverride : fencedBody.lang
+
+    let runtime = resolveCommandRuntime(detectedLang)
+    guard let rt = runtime else {
+        return ParsedCommandSpec(
+            label: head, command: "", runtimeLabel: detectedLang,
+            interpreterExe: "", interpreterArgs: [], scriptExt: "", runAsFile: false,
+            workDir: ctx.root, relativeCwd: ".", timeoutSeconds: timeoutSeconds,
+            extraEnv: extraEnv, forceCopy: forceCopy, forceQuiet: forceQuiet, allowFail: allowFail,
+            parseError: "unsupported runtime '\(detectedLang)' (use sh, zsh, bash, python3, node, swift)"
+        )
+    }
+
+    guard let safeCwd = resolveSafeWorkDir(root: ctx.root, rawCwd: cwdRaw) else {
+        return ParsedCommandSpec(
+            label: head, command: "", runtimeLabel: rt.label,
+            interpreterExe: rt.exe, interpreterArgs: rt.args, scriptExt: rt.ext, runAsFile: rt.runAsFile,
+            workDir: ctx.root, relativeCwd: cwdRaw, timeoutSeconds: timeoutSeconds,
+            extraEnv: extraEnv, forceCopy: forceCopy, forceQuiet: forceQuiet, allowFail: allowFail,
+            parseError: "invalid or unsafe cwd '\(cwdRaw)' (must be an existing relative folder inside workspace)"
+        )
+    }
+
+    let hasStructuredBody = fencedBody.wasFenced || !cwdRaw.isEmpty || !runtimeOverride.isEmpty || !extraEnv.isEmpty || timeoutSeconds != flagRes.timeoutSeconds
+    let label: String
+    let command: String
+    if !bodyCode.isEmpty && hasStructuredBody {
+        label = head
+        command = bodyCode
+    } else if !head.isEmpty && !bodyCode.isEmpty {
+        label = ""
+        command = "\(head)\n\(bodyCode)"
+    } else {
+        label = ""
+        command = head.isEmpty ? bodyCode : head
+    }
+
+    return ParsedCommandSpec(
+        label: label,
+        command: command.trimmingCharacters(in: .whitespacesAndNewlines),
+        runtimeLabel: rt.label,
+        interpreterExe: rt.exe,
+        interpreterArgs: rt.args,
+        scriptExt: rt.ext,
+        runAsFile: rt.runAsFile,
+        workDir: safeCwd.url,
+        relativeCwd: safeCwd.rel,
+        timeoutSeconds: timeoutSeconds,
+        extraEnv: extraEnv,
+        forceCopy: forceCopy,
+        forceQuiet: forceQuiet,
+        allowFail: allowFail,
+        parseError: ""
+    )
+}
+
+func formatCommandPreview(label: String, command: String) -> String {
+    if !label.isEmpty { return String(label.prefix(90)) }
+    let lines = command.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    guard let first = lines.first else { return "" }
+    let clipped = first.count > 72 ? String(first.prefix(72)) + "…" : first
+    return lines.count > 1 ? "\(clipped) (+\(lines.count - 1) lines)" : clipped
+}
+
 func isDangerousCommand(_ command: String) -> Bool {
     let low = command.lowercased()
     let patterns = [
-        #"\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|~|\$home)(\s|$)"#,
-        #"\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+(/|~|\$home)(\s|$)"#,
+        #"\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|~|\$home|\.|\*)(\s|$)"#,
+        #"\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+(/|~|\$home|\.|\*)(\s|$)"#,
+        #"\bsudo\s+rm\b"#,
+        #"\bgit\s+reset\s+--hard\b"#,
+        #"\bgit\s+push\b[^\n]*(--force|-f)\b"#,
         #":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"#,
         #"\bmkfs(\.[a-z0-9]+)?\b"#,
         #"\bdd\s+if=/dev/"#,
@@ -39,33 +278,73 @@ func isDangerousCommand(_ command: String) -> Bool {
     return false
 }
 
+private func splitShellSegmentsQuoteAware(_ command: String) -> (segments: [String], hasChaining: Bool, hasRedirectOrSub: Bool) {
+    var segments: [String] = []
+    var current = ""
+    var inSingle = false
+    var inDouble = false
+    var escaped = false
+    var hasChaining = false
+    var hasRedirectOrSub = false
+    let chars = Array(command)
+    var i = 0
+
+    while i < chars.count {
+        let ch = chars[i]
+        let next = i + 1 < chars.count ? chars[i + 1] : Character("\0")
+        if escaped {
+            current.append(ch); escaped = false; i += 1; continue
+        }
+        if ch == "\\" && !inSingle {
+            current.append(ch); escaped = true; i += 1; continue
+        }
+        if ch == "'" && !inDouble {
+            inSingle.toggle(); current.append(ch); i += 1; continue
+        }
+        if ch == "\"" && !inSingle {
+            inDouble.toggle(); current.append(ch); i += 1; continue
+        }
+        if !inSingle {
+            if ch == "`" || (ch == "$" && next == "(") {
+                hasChaining = true
+                hasRedirectOrSub = true
+            }
+        }
+        if !inSingle && !inDouble {
+            if ch == ">" {
+                hasRedirectOrSub = true
+            }
+            if ch == "\n" || ch == ";" || ch == "|" || (ch == "&" && next == "&") {
+                hasChaining = true
+                let seg = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !seg.isEmpty { segments.append(seg) }
+                current = ""
+                if (ch == "&" && next == "&") || (ch == "|" && next == "|") { i += 2 } else { i += 1 }
+                continue
+            }
+        }
+        current.append(ch)
+        i += 1
+    }
+    let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !tail.isEmpty { segments.append(tail) }
+    return (segments, hasChaining, hasRedirectOrSub)
+}
+
 func hasShellChaining(_ command: String) -> Bool {
-    return command.contains("\n") ||
-        command.contains("&&") ||
-        command.contains("||") ||
-        command.contains(";") ||
-        command.contains("|") ||
-        command.contains("$(") ||
-        command.contains("`")
+    let parsed = splitShellSegmentsQuoteAware(command)
+    return parsed.hasChaining || parsed.hasRedirectOrSub
 }
 
 func matchesAllowedPrefixes(_ command: String, prefixes: [String]) -> Bool {
     let cleanPrefixes = prefixes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     guard !cleanPrefixes.isEmpty else { return false }
 
-    if command.contains("$(") || command.contains("`") {
+    let parsed = splitShellSegmentsQuoteAware(command)
+    if parsed.hasRedirectOrSub || parsed.segments.isEmpty {
         return false
     }
-
-    let splitter = try! NSRegularExpression(pattern: #"\s*(?:&&|\|\||;|\||\n)\s*"#)
-    let ns = command as NSString
-    let replaced = splitter.stringByReplacingMatches(in: command, range: NSRange(location: 0, length: ns.length), withTemplate: "\u{001F}")
-    let segments = replaced.components(separatedBy: "\u{001F}")
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty }
-
-    guard !segments.isEmpty else { return false }
-    return segments.allSatisfy { seg in
+    return parsed.segments.allSatisfy { seg in
         cleanPrefixes.contains { prefix in
             seg == prefix || seg.hasPrefix(prefix + " ") || seg.hasPrefix(prefix + "\t")
         }
@@ -239,11 +518,46 @@ func authorizeCommand(
     }
 }
 
-func runHeadlessCommand(root: URL, command: String, timeout: TimeInterval) -> (exitCode: Int32, output: String, timedOut: Bool) {
+func runHeadlessCommandDetailed(
+    root: URL,
+    command: String,
+    timeout: TimeInterval,
+    interpreterExe: String = "/bin/zsh",
+    interpreterArgs: [String] = ["-lc"],
+    scriptExt: String = "zsh",
+    runAsFile: Bool = false,
+    extraEnv: [String: String] = [:]
+) -> CommandRunResult {
+    let startTime = Date()
     let p = Process()
     p.currentDirectoryURL = root
-    p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-    p.arguments = ["-lc", command]
+    p.executableURL = URL(fileURLWithPath: interpreterExe)
+
+    var tempScript: URL? = nil
+    if runAsFile {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("clipdump-cmd-\(UUID().uuidString.prefix(8)).\(scriptExt)")
+        do {
+            try (command + "\n").write(to: tmp, atomically: true, encoding: .utf8)
+            tempScript = tmp
+        } catch {
+            return CommandRunResult(exitCode: 1, stdout: "", stderr: "failed to write temp script: \(error)", output: "failed to write temp script: \(error)", timedOut: false, elapsedMs: 0)
+        }
+        p.arguments = interpreterArgs + [tmp.path]
+    } else {
+        p.arguments = interpreterArgs + [command]
+    }
+    defer {
+        if let tmp = tempScript {
+            try? FileManager.default.removeItem(at: tmp)
+        }
+    }
+
+    if !extraEnv.isEmpty {
+        var env = ProcessInfo.processInfo.environment
+        for (k, v) in extraEnv { env[k] = v }
+        p.environment = env
+    }
 
     let outPipe = Pipe()
     let errPipe = Pipe()
@@ -258,22 +572,26 @@ func runHeadlessCommand(root: URL, command: String, timeout: TimeInterval) -> (e
     do {
         try p.run()
     } catch {
-        return (1, "failed to launch /bin/zsh: \(error)", false)
+        let msg = "failed to launch \(interpreterExe): \(error)"
+        return CommandRunResult(exitCode: 1, stdout: "", stderr: msg, output: msg, timedOut: false, elapsedMs: 0)
     }
 
     let ioGroup = DispatchGroup()
+    let ioLock = NSLock()
     var outData = Data()
     var errData = Data()
 
     ioGroup.enter()
     DispatchQueue.global(qos: .utility).async {
-        outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let d = outPipe.fileHandleForReading.readDataToEndOfFile()
+        ioLock.lock(); outData = d; ioLock.unlock()
         ioGroup.leave()
     }
 
     ioGroup.enter()
     DispatchQueue.global(qos: .utility).async {
-        errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        let d = errPipe.fileHandleForReading.readDataToEndOfFile()
+        ioLock.lock(); errData = d; ioLock.unlock()
         ioGroup.leave()
     }
 
@@ -281,26 +599,46 @@ func runHeadlessCommand(root: URL, command: String, timeout: TimeInterval) -> (e
     if doneSem.wait(timeout: .now() + max(1.0, timeout)) == .timedOut {
         timedOut = true
         p.terminate()
-        _ = doneSem.wait(timeout: .now() + 2.0)
+        if doneSem.wait(timeout: .now() + 1.5) == .timedOut {
+            kill(p.processIdentifier, SIGKILL)
+            _ = doneSem.wait(timeout: .now() + 1.0)
+        }
     }
 
-    ioGroup.wait()
+    // Avoid hanging forever if a forked child inherited stdout/stderr pipes
+    _ = ioGroup.wait(timeout: .now() + 1.5)
+    try? outPipe.fileHandleForReading.close()
+    try? errPipe.fileHandleForReading.close()
 
-    let outStr = String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .newlines) ?? ""
-    let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .newlines) ?? ""
+    ioLock.lock()
+    let outRaw = String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .newlines) ?? ""
+    let errRaw = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .newlines) ?? ""
+    ioLock.unlock()
+
+    let elapsedMs = max(0, Int(Date().timeIntervalSince(startTime) * 1000))
+    let maxChars = 24_000
+    let outStr = outRaw.count > maxChars ? String(outRaw.prefix(maxChars)) + "\n... [truncated]" : outRaw
+    let errStr = errRaw.count > maxChars ? String(errRaw.prefix(maxChars)) + "\n... [truncated]" : errRaw
 
     var combinedParts: [String] = []
     if !outStr.isEmpty { combinedParts.append(outStr) }
     if !errStr.isEmpty { combinedParts.append("[stderr]\n\(errStr)") }
     if timedOut { combinedParts.append("[terminated after \(Int(timeout))s timeout]") }
+    let combined = combinedParts.joined(separator: "\n\n")
 
-    let maxChars = 24_000
-    var combined = combinedParts.joined(separator: "\n\n")
-    if combined.count > maxChars {
-        combined = String(combined.prefix(maxChars)) + "\n\n... [truncated]"
-    }
+    return CommandRunResult(
+        exitCode: timedOut ? 124 : p.terminationStatus,
+        stdout: outStr,
+        stderr: errStr,
+        output: combined,
+        timedOut: timedOut,
+        elapsedMs: elapsedMs
+    )
+}
 
-    return (timedOut ? 124 : p.terminationStatus, combined, timedOut)
+func runHeadlessCommand(root: URL, command: String, timeout: TimeInterval) -> (exitCode: Int32, output: String, timedOut: Bool) {
+    let res = runHeadlessCommandDetailed(root: root, command: command, timeout: timeout)
+    return (res.exitCode, res.output, res.timedOut)
 }
 
 func escapeAppleScriptString(_ s: String) -> String {

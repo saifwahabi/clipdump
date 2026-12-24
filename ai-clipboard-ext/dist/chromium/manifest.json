@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Clipboard Bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Copies the last AI reply (or the reply you're on) to your clipboard via shortcut or automatically on render finish.",
   "permissions": [
     "clipboardWrite",
@@ -79,6 +79,7 @@
         "https://aistudio.google.com/*"
       ],
       "js": [
+        "core/protocol.js",
         "core/markdown.js",
         "core/adapters.js",
         "core/detector.js",

@@ -1,5 +1,4 @@
 <!doctype html>
-
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -14,7 +13,7 @@
           <img class="brand-icon" src="../icons/icon-32.png" alt="" />
           <div>
             <div class="title">AI Clipboard Bridge</div>
-            <div class="subtitle">Clip Dump for macOS</div>
+            <div class="subtitle">Clip Dump v0.2</div>
           </div>
         </div>
         <div id="site-pill" class="pill pill-muted">
@@ -36,7 +35,7 @@
             </span>
           </div>
           <div class="tile-title">Auto-Copy</div>
-          <div class="tile-sub">Last AI response</div>
+          <div class="tile-sub">On reply finish</div>
         </button>
 
         <button id="btn-auto-paste" type="button" class="snap-tile" aria-pressed="true">
@@ -53,7 +52,7 @@
             </span>
           </div>
           <div class="tile-title">Auto-Paste</div>
-          <div class="tile-sub">Clip Dump @@</div>
+          <div class="tile-sub">Verified dump-src</div>
         </button>
       </section>
 
@@ -66,18 +65,64 @@
             <button type="button" class="seg-btn" data-mode="clipdump-docs">@@docs</button>
             <button type="button" class="seg-btn" data-mode="markdown">Raw MD</button>
           </div>
-          <div id="mode-hint" class="mode-hint">
-            Only auto-copies replies that contain ## @@ commands.
+          <div id="mode-hint" class="mode-hint"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="mode-block">
+          <div class="row-title">Manual Copy Target</div>
+          <div class="segmented segmented-3" role="group" aria-label="Copy target">
+            <button type="button" class="seg-btn" data-copy-target="smart">Smart</button>
+            <button type="button" class="seg-btn" data-copy-target="hover">Hover</button>
+            <button type="button" class="seg-btn" data-copy-target="last-only">Latest</button>
           </div>
         </div>
       </section>
 
+      <section class="card">
+        <div class="mode-block">
+          <div class="row-title">Paste Filter</div>
+          <div class="segmented segmented-3" role="group" aria-label="Paste filter">
+            <button type="button" class="seg-btn" data-paste-mode="dump-only">Dump Only</button>
+            <button type="button" class="seg-btn" data-paste-mode="bundles-and-errors">Bundles+Err</button>
+            <button type="button" class="seg-btn" data-paste-mode="all-text">Any Text</button>
+          </div>
+          <div id="paste-hint" class="mode-hint"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="split-row">
+          <div class="mode-block">
+            <div class="row-title">Insert</div>
+            <div class="segmented segmented-2" role="group" aria-label="Paste behavior">
+              <button type="button" class="seg-btn" data-paste-behavior="append">Append</button>
+              <button type="button" class="seg-btn" data-paste-behavior="replace">Replace</button>
+            </div>
+          </div>
+          <div class="mode-block">
+            <div class="row-title">Scope</div>
+            <div class="segmented segmented-2" role="group" aria-label="Paste target">
+              <button type="button" class="seg-btn" data-paste-target="focused-tab">Focused</button>
+              <button type="button" class="seg-btn" data-paste-target="active-tab">Active</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="quick-row">
+        <button id="btn-copy-now" type="button" class="action-btn">Copy Now (⌥⇧C)</button>
+        <button id="btn-paste-now" type="button" class="action-btn">Paste Now (⌥⇧V)</button>
+      </section>
+
       <footer class="footer">
-        <span id="status-toast" class="status-toast">⌥⇧C Copy · ⌥⇧V Paste</span>
+        <span id="status-toast" class="status-toast">Ready</span>
         <button id="btn-shortcuts" type="button" class="link-btn">Shortcuts…</button>
       </footer>
     </div>
 
+    <script src="../core/protocol.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

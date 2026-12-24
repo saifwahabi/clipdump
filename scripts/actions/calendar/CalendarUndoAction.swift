@@ -1,4 +1,3 @@
-```
 import Foundation
 
 enum CalendarUndoAction: ClipDumpAction {
@@ -22,4 +21,3 @@ enum CalendarUndoAction: ClipDumpAction {
         return FrameOutcome(ok: true, badge: "CAL", target: res.detail, detail: "restored")
     }
 }
-```

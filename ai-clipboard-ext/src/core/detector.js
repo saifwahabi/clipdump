@@ -1,4 +1,3 @@
-```
 (() => {
   if (globalThis.__aiClipDetectorVer === 3 && globalThis.AIClipDetector) return;
   globalThis.__aiClipDetectorVer = 3;
@@ -186,4 +185,3 @@
 
   globalThis.AIClipDetector = { createAutoCopyDetector };
 })();
-```

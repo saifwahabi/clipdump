@@ -1,4 +1,3 @@
-```
 import Foundation
 
 enum CalendarBatchAction: ClipDumpAction {
@@ -24,4 +23,3 @@ enum CalendarBatchAction: ClipDumpAction {
         return FrameOutcome(ok: true, badge: "CAL", target: res.summary, detail: res.copied ? "copied" : "batch", clipboardOutput: res.payload)
     }
 }
-```

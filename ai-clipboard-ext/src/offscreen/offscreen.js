@@ -1,4 +1,3 @@
-```
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const area = document.getElementById("clipboard-buffer");
 
@@ -63,4 +62,3 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   return false;
 });
-```

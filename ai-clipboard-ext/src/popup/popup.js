@@ -1,4 +1,3 @@
-```
 const api = globalThis.browser ?? globalThis.chrome;
 const { DEFAULTS, normalizePrefs } = globalThis.AIClipProtocol;
 
@@ -175,4 +174,3 @@ api.storage.onChanged.addListener((changes, area) => {
 });
 
 init();
-```

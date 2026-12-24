@@ -1,4 +1,3 @@
-```
 (() => {
   if (globalThis.__aiClipProtocolVer === 1 && globalThis.AIClipProtocol) return;
   globalThis.__aiClipProtocolVer = 1;
@@ -229,4 +228,3 @@
     normalizePrefs
   };
 })();
-```

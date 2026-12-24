@@ -122,14 +122,20 @@ Reusable prompt files stored in `~/Library/Application Support/ClipDump/skills/`
 All integrations spin up only when called (**0% background RAM/CPU**). All reads merge into `# CONTEXT BUNDLE`; external sends and deletes always require explicit scrollable confirmation.
 
 ### Calendar (`EventKit` — Synced Google & iCloud Calendars)
-- `## @@calendar-list` — List available calendars.
-- `## @@calendar-read[: today|tomorrow|7d|30d|YYYY-MM-DD|YYYY-MM-DD..YYYY-MM-DD]` — Read events.
-- `## @@calendar-find: <query> [| <range>]` — Search title, location, and notes.
-- `## @@calendar-free[: today|tomorrow|7d|YYYY-MM-DD] [| <min_min>] [| <HH:mm-HH:mm>]` — Exact Swift interval-merging gap finder (e.g., `## @@calendar-free: tomorrow | 30 | 07:00-22:00`).
-- `## @@calendar-add: <Title> | <YYYY-MM-DD HH:mm> [| <duration_min>] [| <calendar>] [| <location>]` — Body = notes (default `60` min).
-- `## @@calendar-edit: <query> [| <scope>]` — Body `key: value` lines (`title:`, `start:`, `end:`, `duration:`, `calendar:`, `location:`, `notes:`).
-- `## @@calendar-move: <query> | <new_start> [| <new_duration_min>]` — Reschedule event.
-- `## @@calendar-delete: <query> [| <scope>]` — Delete event (always confirms).
+All date/range params accept `today`, `yesterday`, `tomorrow`, weekdays (`monday`, `last monday`, `next sunday`), `week` / `last-week` / `next-week`, `Nd`, `-Nd`, `YYYY-MM-DD`, `YYYY-MM-DD HH:mm`, and `A..B` ranges (including sub-day windows like `2026-12-24 12:00..2026-12-24 19:00`).
+- `## @@calendar-list` — List available calendars (marks default and read-only).
+- `## @@calendar-read[: <range>]` — Read events grouped by day with unique occurrence IDs (`[#hex]`), conflict warnings, and booked-hours summary.
+- `## @@calendar-find: <query|id:hex> [| <range>]` — Search title, location, notes, or exact occurrence ID.
+- `## @@calendar-free[: <range>] [| <min_min>] [| <HH:mm-HH:mm>]` — Exact Swift interval-merging gap finder (e.g., `## @@calendar-free: tomorrow | 30 | 07:00-22:00`).
+- `## @@calendar-conflicts[: <range> | <min_buffer_min>]` — Surface overlapping events and tight transitions.
+- `## @@calendar-add: <Title> | <YYYY-MM-DD HH:mm> [| <dur>] [| <calendar>] [| <location>] [#no-conflict]` — Warns on overlap (blocks with `#no-conflict`). Body accepts plain notes or `key: value` (`buffer:`, `alert:`, `all_day:`, `repeat: daily|weekly|weekdays|monthly`, `notes:`).
+- `## @@calendar-place: <Title> | <dur> [| <range>] [| <HH:mm-HH:mm>]` — Auto-places into the best free slot respecting `buffer:`, `prefer: morning|afternoon|evening|earliest|latest`, `calendar:`, `location:`, `alert:`, `notes:`.
+- `## @@calendar-edit: <query|id:hex> [| <scope>]` — Body `key: value` lines (`title:`, `start:`, `end:`, `duration:`, `calendar:`, `location:`, `notes:`, `scope:`).
+- `## @@calendar-move: <query|id:hex> | <new_start> [| <new_duration_min>]` — Reschedule event with conflict check.
+- `## @@calendar-delete: <query|id:hex> [| <date|range>] [| <calendar>] [#all]` — Chronologically sorted delete (saves snapshot to `calendar-undo.json`).
+- `## @@calendar-clear: <date|range> [| <calendar>] [#preview]` — Clear a day, weekday span, or sub-day window (requires explicit range; optional body `exclude:`, `only:`, `include_all_day:`, `span: this|future`; saves snapshot to `calendar-undo.json`).
+- `## @@calendar-undo` — Restore the last deleted/cleared calendar batch.
+- `## @@calendar-batch [#preview]` — Preview and apply multiple `add:`, `move:`, `delete:` lines together with external and intra-batch conflict checks.
 
 ### Reminders (`EventKit`)
 - `## @@reminders-lists` — List all reminder lists.

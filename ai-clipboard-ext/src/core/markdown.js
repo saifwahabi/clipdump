@@ -1,4 +1,3 @@
-```
 (() => {
   if (globalThis.__aiClipMarkdownVer === 2 && globalThis.AIClipMarkdown) return;
   globalThis.__aiClipMarkdownVer = 2;
@@ -334,4 +333,3 @@
 
   globalThis.AIClipMarkdown = { toMarkdown, toMarkdownMulti, selectionToMarkdown };
 })();
-```

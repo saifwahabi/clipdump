@@ -1,4 +1,3 @@
-```
 (() => {
   if (globalThis.__aiClipEngineVersion === 6) return;
   if (typeof globalThis.__aiClipCleanup === "function") {
@@ -311,4 +310,3 @@
     return false;
   });
 })();
-```

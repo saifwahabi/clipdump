@@ -1,4 +1,3 @@
-```
 (() => {
   if (globalThis.__aiClipAdaptersVer === 3 && globalThis.AIClipAdapters) return;
   globalThis.__aiClipAdaptersVer = 3;
@@ -364,4 +363,3 @@
     extractTurnMarkdown
   };
 })();
-```

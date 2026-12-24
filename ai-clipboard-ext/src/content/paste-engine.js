@@ -1,4 +1,3 @@
-```
 (() => {
   if (globalThis.__aiClipPasteVersion === 4) return;
   if (typeof globalThis.__aiClipPasteCleanup === "function") {
@@ -328,4 +327,3 @@
     return false;
   });
 })();
-```
