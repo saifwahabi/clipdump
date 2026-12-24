@@ -7,14 +7,86 @@ import UserNotifications
 extension NativeLifeBridge {
     // --- MAIL (Mail.app) ---
 
+    private static let mailMediaMaxBytes: Int64 = 10 * 1024 * 1024
+    private static let mailMediaMaxFiles: Int = 5
+
+    private static func mailBoxAppleScriptExpr(_ rawMailbox: String) -> (expr: String, label: String) {
+        let clean = rawMailbox.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch clean.lowercased() {
+        case "", "inbox", "boite de reception", "boîte de réception":
+            return ("inbox", "INBOX")
+        case "sent", "envoyes", "envoyés":
+            return ("sent mailbox", "Sent")
+        case "drafts", "brouillons":
+            return ("drafts mailbox", "Drafts")
+        case "trash", "corbeille", "deleted":
+            return ("trash mailbox", "Trash")
+        case "junk", "spam", "indesirables", "indésirables":
+            return ("junk mailbox", "Junk")
+        default:
+            return ("mailbox \"\(escapeAppleScriptString(clean))\"", clean)
+        }
+    }
+
+    private static func parseMailFlags(spec: String, tag: String) -> (cleanSpec: String, flags: Set<String>) {
+        var flags: Set<String> = []
+        for tok in tag.lowercased().components(separatedBy: CharacterSet.whitespacesAndNewlines) where !tok.isEmpty {
+            flags.insert(tok.hasPrefix("#") ? String(tok.dropFirst()) : tok)
+        }
+        var clean = spec
+        let rx = try! NSRegularExpression(pattern: #"(?i)(?:^|\s)#(ocr|images|image|img|no-ocr|noocr|attachments)(?=\s|$)"#)
+        let matches = rx.matches(in: clean, range: NSRange(clean.startIndex..., in: clean)).reversed()
+        for m in matches {
+            if m.range(at: 1).location != NSNotFound {
+                flags.insert((clean as NSString).substring(with: m.range(at: 1)).lowercased())
+            }
+            if let r = Range(m.range, in: clean) { clean.removeSubrange(r) }
+        }
+        return (clean.trimmingCharacters(in: .whitespacesAndNewlines), flags)
+    }
+
+    private static func sanitizeAttachmentFilename(_ raw: String, fallback: String) -> String {
+        let base = URL(fileURLWithPath: raw).lastPathComponent
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return base.isEmpty ? fallback : base
+    }
+
+    private static func formatFileSize(_ bytes: Int64) -> String {
+        if bytes <= 0 { return "0 B" }
+        if bytes >= 1024 * 1024 { return String(format: "%.1f MB", Double(bytes) / 1_048_576.0) }
+        if bytes >= 1024 { return "\(bytes / 1024) KB" }
+        return "\(bytes) B"
+    }
+
+    private static func pruneOldMailMediaTempDirs() {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("clipdump-mail-media", isDirectory: true)
+        guard let items = try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let cutoff = Date().addingTimeInterval(-7200)
+        for item in items {
+            let mtime = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if mtime < cutoff {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
+    }
+
+    private static func isBlockedMailAttachmentExt(_ url: URL) -> Bool {
+        let blocked: Set<String> = [".exe", ".app", ".dmg", ".pkg", ".sh", ".command", ".bat", ".msi", ".zip", ".tar", ".gz", ".rar", ".7z"]
+        return blocked.contains("." + url.pathExtension.lowercased())
+    }
+
     static func mailRead(query: String) -> (ok: Bool, payload: String, summary: String, error: String) {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let parts = query.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        let q = (parts.first ?? "").lowercased()
+        let box = mailBoxAppleScriptExpr(parts.count >= 2 ? parts[1] : "")
         let unreadOnly = (q == "unread" || q == "non-lus")
         let flaggedOnly = (q == "flagged" || q == "favoris")
         let count = max(1, min(30, Int(q) ?? 10))
         let filterClause = unreadOnly
-            ? "(messages of inbox whose read status is false)"
-            : (flaggedOnly ? "(messages of inbox whose flagged status is true)" : "(messages of inbox)")
+            ? "(messages of \(box.expr) whose read status is false)"
+            : (flaggedOnly ? "(messages of \(box.expr) whose flagged status is true)" : "(messages of \(box.expr))")
         let script = """
         tell application "Mail"
             set msgs to \(filterClause)
@@ -32,7 +104,13 @@ extension NativeLifeBridge {
                 if flagged status of m is true then set flg to " [FLAG]"
                 set unreadTag to ""
                 if read status of m is false then set unreadTag to " [UNREAD]"
-                set out to out & "- **" & subj & "**" & unreadTag & flg & " | " & snd & " | " & dt & linefeed
+                set attCount to 0
+                try
+                    set attCount to count of mail attachments of m
+                end try
+                set attTag to ""
+                if attCount > 0 then set attTag to " [📎 " & attCount & "]"
+                set out to out & "- **" & subj & "**" & unreadTag & flg & attTag & " | " & snd & " | " & dt & linefeed
             end repeat
             return out
         end tell
@@ -40,17 +118,18 @@ extension NativeLifeBridge {
         let res = runAppleScript(script)
         guard res.ok else { return (false, "", "", "Mail read failed: \(res.err)") }
         let label = unreadOnly ? "unread" : (flaggedOnly ? "flagged" : "latest \(count)")
-        return (true, "# MAIL INBOX (\(label))\nSource: dump-src\n\n\(res.out.isEmpty ? "(no messages found)" : res.out)", label, "")
+        return (true, "# MAIL \(box.label) (\(label))\nSource: dump-src\n\n\(res.out.isEmpty ? "(no messages found)" : res.out)", "\(box.label) · \(label)", "")
     }
 
     static func mailFind(spec: String) -> (ok: Bool, payload: String, summary: String, error: String) {
         let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let q = parts.first, !q.isEmpty else { return (false, "", "", "mail-find requires `<query> [| <count>]`") }
+        guard let q = parts.first, !q.isEmpty else { return (false, "", "", "mail-find requires `<query> [| <count>] [| <mailbox>]`") }
         let limit = max(1, min(30, (parts.count >= 2 ? Int(parts[1]) : nil) ?? 15))
+        let box = mailBoxAppleScriptExpr(parts.count >= 3 ? parts[2] : ((parts.count == 2 && Int(parts[1]) == nil) ? parts[1] : ""))
         let eq = escapeAppleScriptString(q)
         let script = """
         tell application "Mail"
-            set msgs to (messages of inbox whose subject contains "\(eq)" or sender contains "\(eq)")
+            set msgs to (messages of \(box.expr) whose subject contains "\(eq)" or sender contains "\(eq)")
             set totalCount to count of msgs
             if totalCount is 0 then return ""
             set lim to \(limit)
@@ -58,32 +137,159 @@ extension NativeLifeBridge {
             set out to ""
             repeat with i from 1 to lim
                 set m to item i of msgs
-                set out to out & "- **" & (subject of m) & "** | " & (sender of m) & " | " & (date received of m as string) & linefeed
+                set attCount to 0
+                try
+                    set attCount to count of mail attachments of m
+                end try
+                set attTag to ""
+                if attCount > 0 then set attTag to " [📎 " & attCount & "]"
+                set out to out & "- **" & (subject of m) & "**" & attTag & " | " & (sender of m) & " | " & (date received of m as string) & linefeed
             end repeat
             return out
         end tell
         """
         let res = runAppleScript(script)
         guard res.ok else { return (false, "", "", "Mail search failed: \(res.err)") }
-        return (true, "# MAIL SEARCH: `\(q)`\nSource: dump-src\n\n\(res.out.isEmpty ? "(no matching emails)" : res.out)", "search '\(q)'", "")
+        return (true, "# MAIL SEARCH: `\(q)` (\(box.label))\nSource: dump-src\n\n\(res.out.isEmpty ? "(no matching emails)" : res.out)", "search '\(q)'", "")
     }
 
-    static func mailOpen(query: String) -> (ok: Bool, payload: String, summary: String, error: String) {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return (false, "", "", "mail-open requires `<subject_or_sender>`") }
+    static func mailOpen(query: String, tag: String = "") -> (ok: Bool, payload: String, summary: String, imageURLs: [URL], error: String) {
+        let parsed = parseMailFlags(spec: query, tag: tag)
+        let parts = parsed.cleanSpec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        let q = parts.first ?? ""
+        guard !q.isEmpty else { return (false, "", "", [], "mail-open requires `<subject_or_sender> [| <mailbox>] [#ocr] [#images] [#no-ocr]`") }
+
+        let box = mailBoxAppleScriptExpr(parts.count >= 2 ? parts[1] : "")
+        let wantImages = parsed.flags.contains("images") || parsed.flags.contains("image") || parsed.flags.contains("img")
+        let disableOCR = parsed.flags.contains("no-ocr") || parsed.flags.contains("noocr")
+        let doOCR = !disableOCR
+
+        pruneOldMailMediaTempDirs()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("clipdump-mail-media", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer {
+            if !wantImages {
+                try? FileManager.default.removeItem(at: tempDir)
+            }
+        }
+
         let eq = escapeAppleScriptString(q)
+        let tmpDirEsc = escapeAppleScriptString(tempDir.path)
+        let sep = "\u{001F}"
+        let bodyMarker = "<<<CLIPDUMP_MAIL_BODY>>>"
         let script = """
         tell application "Mail"
-            set msgs to (messages of inbox whose subject contains "\(eq)" or sender contains "\(eq)")
+            set msgs to (messages of \(box.expr) whose subject contains "\(eq)" or sender contains "\(eq)")
             if (count of msgs) is 0 then error "No matching message found"
             set m to item 1 of msgs
-            return "Subject: " & (subject of m) & linefeed & "From: " & (sender of m) & linefeed & "Date: " & (date received of m as string) & linefeed & "---" & linefeed & (content of m)
+            set attLines to ""
+            set atts to mail attachments of m
+            set maxAtt to count of atts
+            if maxAtt > \(mailMediaMaxFiles) then set maxAtt to \(mailMediaMaxFiles)
+            repeat with i from 1 to maxAtt
+                set a to item i of atts
+                set aName to name of a
+                set aMime to ""
+                try
+                    set aMime to MIME type of a
+                end try
+                set aSize to 0
+                try
+                    set aSize to file size of a
+                end try
+                set savedPath to ""
+                if (\(doOCR ? "true" : "false") or \(wantImages ? "true" : "false")) and aSize <= \(mailMediaMaxBytes) then
+                    try
+                        set outFile to "\(tmpDirEsc)/" & i & "_" & aName
+                        save a in POSIX file outFile
+                        set savedPath to outFile
+                    end try
+                end if
+                set attLines to attLines & aName & "\(sep)" & aMime & "\(sep)" & aSize & "\(sep)" & savedPath & linefeed
+            end repeat
+            set totalAtt to count of atts
+            return "Subject: " & (subject of m) & linefeed & "From: " & (sender of m) & linefeed & "Date: " & (date received of m as string) & linefeed & "Mailbox: \(box.label)" & linefeed & "TotalAttachments: " & totalAtt & linefeed & "ATTACHMENTS:" & linefeed & attLines & "\(bodyMarker)" & linefeed & (content of m)
         end tell
         """
         let res = runAppleScript(script)
-        guard res.ok else { return (false, "", "", "Mail open failed: \(res.err)") }
-        let clipped = String(res.out.prefix(12_000))
-        return (true, "# MAIL MESSAGE\nSource: dump-src\n\n\(clipped)", "opened '\(q)'", "")
+        guard res.ok else { return (false, "", "", [], "Mail open failed: \(res.err)") }
+
+        let halves = res.out.components(separatedBy: bodyMarker)
+        let headerPart = halves.first ?? ""
+        let bodyPart = halves.count >= 2 ? halves[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let clippedBody = String(bodyPart.prefix(12_000))
+
+        var metaLines: [String] = []
+        var attachmentRows: [String] = []
+        var inAtts = false
+        for line in headerPart.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed == "ATTACHMENTS:" { inAtts = true; continue }
+            if inAtts {
+                if !trimmed.isEmpty { attachmentRows.append(trimmed) }
+            } else if !trimmed.isEmpty {
+                metaLines.append(trimmed)
+            }
+        }
+
+        var attSections: [String] = []
+        var exportedImages: [URL] = []
+        var ocrCount = 0
+
+        for (idx, row) in attachmentRows.enumerated() {
+            let cols = row.components(separatedBy: sep)
+            let name = cols.count >= 1 ? sanitizeAttachmentFilename(cols[0], fallback: "attachment_\(idx + 1)") : "attachment_\(idx + 1)"
+            let mime = cols.count >= 2 ? cols[1].trimmingCharacters(in: .whitespaces) : ""
+            let size = cols.count >= 3 ? (Int64(cols[2]) ?? 0) : 0
+            let savedPath = cols.count >= 4 ? cols[3].trimmingCharacters(in: .whitespaces) : ""
+            var header = "- **\(name)**" + (mime.isEmpty ? "" : " (`\(mime)`)") + (size > 0 ? " · \(formatFileSize(size))" : "")
+
+            if !savedPath.isEmpty && FileManager.default.fileExists(atPath: savedPath) {
+                let url = URL(fileURLWithPath: savedPath)
+                let isImg = isImageFile(url) || mime.lowercased().hasPrefix("image/")
+                let isPdf = isPDFFile(url) || mime.lowercased() == "application/pdf"
+                if isBlockedMailAttachmentExt(url) {
+                    header += " *(skipped)*"
+                } else if isImg {
+                    if wantImages { exportedImages.append(url) }
+                    if doOCR {
+                        let ocr = extractImageOCRText(from: url).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !ocr.isEmpty {
+                            ocrCount += 1
+                            header += " · OCR:\n  ```\n  \(String(ocr.prefix(2000)).replacingOccurrences(of: "\n", with: "\n  "))\n  ```"
+                        } else {
+                            header += " *(no text detected)*"
+                        }
+                    }
+                } else if isPdf && doOCR {
+                    let pdf = extractPDFText(from: url, pageRange: 1...3)
+                    let pdfTxt = pdf.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !pdfTxt.isEmpty {
+                        ocrCount += 1
+                        header += " · PDF (p1–3/\(pdf.pageCount)):\n  ```\n  \(String(pdfTxt.prefix(2500)).replacingOccurrences(of: "\n", with: "\n  "))\n  ```"
+                    }
+                }
+            }
+            attSections.append(header)
+        }
+
+        var payloadParts: [String] = [
+            "# MAIL MESSAGE",
+            "Source: dump-src",
+            metaLines.joined(separator: "\n")
+        ]
+        if !attSections.isEmpty {
+            payloadParts.append("## Attachments\n" + attSections.joined(separator: "\n"))
+        }
+        payloadParts.append("---\n" + (clippedBody.isEmpty ? "(empty body)" : clippedBody))
+        if !exportedImages.isEmpty {
+            payloadParts.append("*(Copied \(exportedImages.count) image attachment(s) alongside text to pasteboard.)*")
+        }
+
+        let summaryExtra = ocrCount > 0 ? " · \(ocrCount) OCR" : (exportedImages.isEmpty ? "" : " · \(exportedImages.count) img")
+        return (true, payloadParts.joined(separator: "\n\n"), "opened '\(q)'\(summaryExtra)", exportedImages, "")
     }
 
     static func mailDraft(spec: String, body: String, root: URL, dryRun: Bool, allowInteractive: Bool = true, batch: BatchPermissionContext? = nil) -> (ok: Bool, detail: String, error: String) {

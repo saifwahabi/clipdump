@@ -5,7 +5,7 @@ enum MailReadAction: ClipDumpAction {
     static let aliases = ["mail-list", "email-read", "emails", "mail-lire"]
     static let group = "mail"
     static let isReadAction = true
-    static let usage = "@@mail-read[: count|unread|flagged]"
+    static let usage = "@@mail-read[: count|unread|flagged] [| mailbox]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let spec = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest
