@@ -28,6 +28,7 @@ static var group: String { get }
 static var permission: AIPermissionCategory? { get }
 static var isReadAction: Bool { get }
 static var usage: String { get }
+static var description: String { get }
 static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome
 }
 
@@ -35,6 +36,7 @@ extension ClipDumpAction {
 static var aliases: [String] { [] }
 static var permission: AIPermissionCategory? { nil }
 static var isReadAction: Bool { false }
+static var description: String { ActionCatalog.description(for: kind) }
 }
 
 enum ActionRegistry {
@@ -47,6 +49,7 @@ static let all: [ClipDumpAction.Type] = [
         AiAction.self,
         AuditAction.self,
         ResumeAction.self,
+        ActionsReadAction.self,
         // launcher
         OpenAction.self,
         RevealAction.self,
@@ -121,6 +124,10 @@ static let all: [ClipDumpAction.Type] = [
         PlanReadAction.self,
         PlanSearchAction.self,
         PlanCreateAction.self,
+        PlanCheckAction.self,
+        PlanUncheckAction.self,
+        PlanGroupAction.self,
+        PlanTasksAction.self,
         PlanReplaceAction.self,
         PlanInsertAction.self,
         PlanMoveAction.self,
