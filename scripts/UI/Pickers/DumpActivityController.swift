@@ -4,15 +4,19 @@ import QuartzCore
 
 final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     private enum EntryRow {
-        case dayHeader(String)
+        case dayHeader(String, Int)
         case event(RouterEvent)
     }
 
     var window: DumpSrcPanel!
     private var searchField: NSTextField!
     private var filterSeg: NSSegmentedControl!
+    private var splitView: NSSplitView!
     private var tableView: NSTableView!
+    private var previewBadgeBox: NSBox!
+    private var previewBadgeLbl: NSTextField!
     private var previewTitleLbl: NSTextField!
+    private var previewTimeLbl: NSTextField!
     private var previewTextView: NSTextView!
     private var stagedBadge: NSTextField!
     private var copyResumeBtn: ActionButton!
@@ -48,7 +52,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
 
     private func setupUI() {
         let panel = DumpSrcPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 880, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 940, height: 560),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -61,31 +65,33 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         panel.titleVisibility = .hidden
         panel.isMovableByWindowBackground = true
         panel.backgroundColor = .clear
-        panel.minSize = NSSize(width: 680, height: 400)
+        panel.minSize = NSSize(width: 720, height: 420)
         panel.center()
 
         let glass = NSVisualEffectView(frame: panel.contentView!.bounds)
-        glass.material = .sidebar
+        glass.material = .popover
         glass.blendingMode = .behindWindow
         glass.state = .active
         glass.wantsLayer = true
-        glass.layer?.cornerRadius = 20
+        glass.layer?.cornerRadius = 16
+        glass.layer?.borderWidth = 0.75
+        glass.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
         glass.layer?.masksToBounds = true
         glass.autoresizingMask = [.width, .height]
 
         let rootStack = NSStackView(frame: glass.bounds)
         rootStack.orientation = .vertical
         rootStack.spacing = 10
-        rootStack.edgeInsets = NSEdgeInsets(top: 38, left: 22, bottom: 16, right: 22)
+        rootStack.edgeInsets = NSEdgeInsets(top: 32, left: 20, bottom: 14, right: 20)
         rootStack.autoresizingMask = [.width, .height]
 
-        // Search box
+        // 1. Sleek Spotlight-style Search Bar
         let searchBox = NSBox()
         searchBox.boxType = .custom
-        searchBox.cornerRadius = 11
-        searchBox.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.5)
-        searchBox.borderColor = NSColor.separatorColor.withAlphaComponent(0.35)
-        searchBox.borderWidth = 1
+        searchBox.cornerRadius = 10
+        searchBox.fillColor = NSColor.labelColor.withAlphaComponent(isLightThemeActive() ? 0.045 : 0.07)
+        searchBox.borderColor = NSColor.labelColor.withAlphaComponent(0.10)
+        searchBox.borderWidth = 0.75
         searchBox.wantsLayer = true
         searchBox.translatesAutoresizingMaskIntoConstraints = false
 
@@ -93,9 +99,9 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         sStack.orientation = .horizontal
         sStack.spacing = 10
         sStack.alignment = .centerY
-        sStack.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        sStack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
 
-        if let ico = makeSymbol("clock.arrow.circlepath", pointSize: 16, weight: .medium, color: .controlAccentColor) {
+        if let ico = makeSymbol("magnifyingglass", pointSize: 14, weight: .semibold, color: .secondaryLabelColor) {
             sStack.addArrangedSubview(NSImageView(image: ico))
         }
 
@@ -103,24 +109,29 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         searchField.isBordered = false
         searchField.drawsBackground = false
         searchField.focusRingType = .none
-        searchField.font = NSFont.systemFont(ofSize: 16, weight: .regular)
+        searchField.font = NSFont.systemFont(ofSize: 15, weight: .regular)
         searchField.placeholderString = L10n.t(
-            "Search activity, @@actions, resume, errors… (↑/↓ · Space stage · ⏎ copy)",
-            "Rechercher activité, @@actions, résumé, erreurs… (↑/↓ · Espace · ⏎ copier)"
+            "Search activity, files, @@actions, resume, errors…",
+            "Rechercher activité, fichiers, @@actions, résumé, erreurs…"
         )
         searchField.delegate = self
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         sStack.addArrangedSubview(searchField)
 
+        let shortcutPill = NSTextField(labelWithString: "⌘⇧A")
+        shortcutPill.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold)
+        shortcutPill.textColor = .tertiaryLabelColor
+        sStack.addArrangedSubview(shortcutPill)
+
         searchBox.contentView = sStack
         rootStack.addArrangedSubview(searchBox)
-        searchBox.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -44).isActive = true
+        searchBox.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -40).isActive = true
 
-        // Filter row
+        // 2. Filter Bar
         let filterRow = NSStackView()
         filterRow.orientation = .horizontal
         filterRow.alignment = .centerY
-        filterRow.spacing = 8
+        filterRow.spacing = 10
 
         filterSeg = NSSegmentedControl(
             labels: [
@@ -136,6 +147,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
             action: #selector(onFilterChanged)
         )
         filterSeg.controlSize = .small
+        filterSeg.segmentStyle = .rounded
         filterSeg.selectedSegment = 0
         filterRow.addArrangedSubview(filterSeg)
 
@@ -143,26 +155,26 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         fSp.setContentHuggingPriority(.init(1), for: .horizontal)
         filterRow.addArrangedSubview(fSp)
 
-        let hintLbl = NSTextField(labelWithString: L10n.t("Space: stage · Esc: close", "Espace : sélectionner · Échap : fermer"))
-        hintLbl.font = NSFont.systemFont(ofSize: 10.5)
+        let hintLbl = NSTextField(labelWithString: L10n.t("↑↓ navigate · Space stage · ⏎ copy · Esc close", "↑↓ nav · Espace cocher · ⏎ copier · Échap fermer"))
+        hintLbl.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
         hintLbl.textColor = .tertiaryLabelColor
         filterRow.addArrangedSubview(hintLbl)
 
         rootStack.addArrangedSubview(filterRow)
-        filterRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -44).isActive = true
+        filterRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -40).isActive = true
 
-        // SplitView: Timeline list (left) | Live Inspector Preview (right)
-        let split = NSSplitView()
-        split.isVertical = true
-        split.dividerStyle = .thin
-        split.translatesAutoresizingMaskIntoConstraints = false
+        // 3. SplitView: Timeline (left) | Styled Inspector (right)
+        splitView = NSSplitView()
+        splitView.isVertical = true
+        splitView.dividerStyle = .thin
+        splitView.translatesAutoresizingMaskIntoConstraints = false
 
         let leftPane = NSBox()
         leftPane.boxType = .custom
         leftPane.cornerRadius = 11
         leftPane.borderWidth = 0.75
-        leftPane.borderColor = NSColor.separatorColor.withAlphaComponent(0.35)
-        leftPane.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.32)
+        leftPane.borderColor = NSColor.labelColor.withAlphaComponent(0.08)
+        leftPane.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(isLightThemeActive() ? 0.55 : 0.30)
         leftPane.contentViewMargins = .zero
 
         let scroll = NSScrollView()
@@ -176,7 +188,8 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         tableView = NSTableView()
         tableView.headerView = nil
         tableView.backgroundColor = .clear
-        tableView.selectionHighlightStyle = .regular
+        tableView.selectionHighlightStyle = .none
+        tableView.intercellSpacing = NSSize(width: 0, height: 3)
         tableView.usesAutomaticRowHeights = false
         tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         tableView.dataSource = self
@@ -192,26 +205,63 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         if let lc = leftPane.contentView {
             lc.addSubview(scroll)
             NSLayoutConstraint.activate([
-                scroll.topAnchor.constraint(equalTo: lc.topAnchor, constant: 4),
-                scroll.leadingAnchor.constraint(equalTo: lc.leadingAnchor, constant: 4),
-                scroll.trailingAnchor.constraint(equalTo: lc.trailingAnchor, constant: -4),
-                scroll.bottomAnchor.constraint(equalTo: lc.bottomAnchor, constant: -4)
+                scroll.topAnchor.constraint(equalTo: lc.topAnchor, constant: 6),
+                scroll.leadingAnchor.constraint(equalTo: lc.leadingAnchor, constant: 6),
+                scroll.trailingAnchor.constraint(equalTo: lc.trailingAnchor, constant: -6),
+                scroll.bottomAnchor.constraint(equalTo: lc.bottomAnchor, constant: -6)
             ])
         }
 
+        // Right Inspector Card
         let rightPane = NSBox()
         rightPane.boxType = .custom
         rightPane.cornerRadius = 11
         rightPane.borderWidth = 0.75
-        rightPane.borderColor = NSColor.separatorColor.withAlphaComponent(0.35)
-        rightPane.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(0.32)
+        rightPane.borderColor = NSColor.labelColor.withAlphaComponent(0.08)
+        rightPane.fillColor = NSColor.controlBackgroundColor.withAlphaComponent(isLightThemeActive() ? 0.55 : 0.30)
         rightPane.contentViewMargins = .zero
 
-        previewTitleLbl = NSTextField(labelWithString: L10n.t("Select an activity item", "Sélectionnez une activité"))
-        previewTitleLbl.translatesAutoresizingMaskIntoConstraints = false
-        previewTitleLbl.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        previewTitleLbl.textColor = .secondaryLabelColor
+        let pHdr = NSStackView()
+        pHdr.translatesAutoresizingMaskIntoConstraints = false
+        pHdr.orientation = .horizontal
+        pHdr.alignment = .centerY
+        pHdr.spacing = 8
+
+        previewBadgeBox = NSBox()
+        previewBadgeBox.boxType = .custom
+        previewBadgeBox.cornerRadius = 5
+        previewBadgeBox.borderWidth = 0
+        previewBadgeBox.contentViewMargins = .zero
+        previewBadgeBox.fillColor = NSColor.systemBlue.withAlphaComponent(0.16)
+        previewBadgeLbl = NSTextField(labelWithString: "IDLE")
+        previewBadgeLbl.font = NSFont.systemFont(ofSize: 9.5, weight: .bold)
+        previewBadgeLbl.textColor = .systemBlue
+        previewBadgeLbl.translatesAutoresizingMaskIntoConstraints = false
+        if let bc = previewBadgeBox.contentView {
+            bc.addSubview(previewBadgeLbl)
+            NSLayoutConstraint.activate([
+                previewBadgeLbl.topAnchor.constraint(equalTo: bc.topAnchor, constant: 2),
+                previewBadgeLbl.bottomAnchor.constraint(equalTo: bc.bottomAnchor, constant: -2),
+                previewBadgeLbl.leadingAnchor.constraint(equalTo: bc.leadingAnchor, constant: 6),
+                previewBadgeLbl.trailingAnchor.constraint(equalTo: bc.trailingAnchor, constant: -6)
+            ])
+        }
+        pHdr.addArrangedSubview(previewBadgeBox)
+
+        previewTitleLbl = NSTextField(labelWithString: L10n.t("Inspector", "Inspecteur"))
+        previewTitleLbl.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+        previewTitleLbl.textColor = .labelColor
         previewTitleLbl.lineBreakMode = .byTruncatingTail
+        previewTitleLbl.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        pHdr.addArrangedSubview(previewTitleLbl)
+
+        let phSp = NSView(); phSp.setContentHuggingPriority(.init(1), for: .horizontal)
+        pHdr.addArrangedSubview(phSp)
+
+        previewTimeLbl = NSTextField(labelWithString: "")
+        previewTimeLbl.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        previewTimeLbl.textColor = .tertiaryLabelColor
+        pHdr.addArrangedSubview(previewTimeLbl)
 
         let pSep = NSBox()
         pSep.boxType = .separator
@@ -227,9 +277,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         previewTextView.isEditable = false
         previewTextView.isSelectable = true
         previewTextView.drawsBackground = false
-        previewTextView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-        previewTextView.textColor = .labelColor
-        previewTextView.textContainerInset = NSSize(width: 10, height: 8)
+        previewTextView.textContainerInset = NSSize(width: 14, height: 12)
         previewTextView.isVerticallyResizable = true
         previewTextView.isHorizontallyResizable = false
         previewTextView.autoresizingMask = [.width]
@@ -237,15 +285,15 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         pScroll.documentView = previewTextView
 
         if let rc = rightPane.contentView {
-            rc.addSubview(previewTitleLbl)
+            rc.addSubview(pHdr)
             rc.addSubview(pSep)
             rc.addSubview(pScroll)
             NSLayoutConstraint.activate([
-                previewTitleLbl.topAnchor.constraint(equalTo: rc.topAnchor, constant: 9),
-                previewTitleLbl.leadingAnchor.constraint(equalTo: rc.leadingAnchor, constant: 12),
-                previewTitleLbl.trailingAnchor.constraint(equalTo: rc.trailingAnchor, constant: -12),
+                pHdr.topAnchor.constraint(equalTo: rc.topAnchor, constant: 10),
+                pHdr.leadingAnchor.constraint(equalTo: rc.leadingAnchor, constant: 12),
+                pHdr.trailingAnchor.constraint(equalTo: rc.trailingAnchor, constant: -12),
 
-                pSep.topAnchor.constraint(equalTo: previewTitleLbl.bottomAnchor, constant: 7),
+                pSep.topAnchor.constraint(equalTo: pHdr.bottomAnchor, constant: 9),
                 pSep.leadingAnchor.constraint(equalTo: rc.leadingAnchor),
                 pSep.trailingAnchor.constraint(equalTo: rc.trailingAnchor),
 
@@ -256,21 +304,27 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
             ])
         }
 
-        split.addArrangedSubview(leftPane)
-        split.addArrangedSubview(rightPane)
-        leftPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
-        rightPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+        splitView.addArrangedSubview(leftPane)
+        splitView.addArrangedSubview(rightPane)
+        leftPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 290).isActive = true
+        rightPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 290).isActive = true
 
-        rootStack.addArrangedSubview(split)
-        split.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -44).isActive = true
-        split.heightAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
-        split.setContentHuggingPriority(.defaultLow, for: .vertical)
+        rootStack.addArrangedSubview(splitView)
+        splitView.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -40).isActive = true
+        splitView.heightAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
+        splitView.setContentHuggingPriority(.defaultLow, for: .vertical)
 
-        // Bottom bar
+        // 4. Crisp Footer Bar
+        let footSep = NSBox()
+        footSep.boxType = .separator
+        footSep.translatesAutoresizingMaskIntoConstraints = false
+        rootStack.addArrangedSubview(footSep)
+        footSep.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -40).isActive = true
+
         let footRow = NSStackView()
         footRow.orientation = .horizontal
         footRow.alignment = .centerY
-        footRow.spacing = 10
+        footRow.spacing = 8
 
         stagedBadge = NSTextField(labelWithString: "")
         stagedBadge.font = NSFont.systemFont(ofSize: 11.5, weight: .medium)
@@ -292,14 +346,14 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         footRow.addArrangedSubview(copyFullBtn)
 
         rootStack.addArrangedSubview(footRow)
-        footRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -44).isActive = true
+        footRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor, constant: -40).isActive = true
 
         glass.addSubview(rootStack)
         panel.contentView = glass
         window = panel
 
         DispatchQueue.main.async {
-            split.setPosition(430, ofDividerAt: 0)
+            self.splitView.setPosition(445, ofDividerAt: 0)
         }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -317,7 +371,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
             case 126: // Up
                 self.moveSelection(delta: -1)
                 return nil
-            case 49: // Space (only when search field has no focus OR holding Cmd)
+            case 49: // Space
                 let resp = self.window.firstResponder
                 let typingInSearch = (resp as? NSText)?.delegate as? NSTextField === self.searchField
                 if !typingInSearch || event.modifierFlags.contains(.command) {
@@ -342,6 +396,10 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(searchField)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.splitView.setPosition(max(360, self.splitView.bounds.width * 0.49), ofDividerAt: 0)
+        }
     }
 
     func hidePanel() {
@@ -365,17 +423,48 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
 
     private func dayLabel(for date: Date) -> String {
         let cal = Calendar.current
-        if cal.isDateInToday(date) { return L10n.t("Today", "Aujourd'hui") }
-        if cal.isDateInYesterday(date) { return L10n.t("Yesterday", "Hier") }
+        if cal.isDateInToday(date) { return L10n.t("TODAY", "AUJOURD'HUI") }
+        if cal.isDateInYesterday(date) { return L10n.t("YESTERDAY", "HIER") }
         let f = DateFormatter()
         f.dateFormat = "EEE, MMM d"
-        return f.string(from: date)
+        return f.string(from: date).uppercased()
+    }
+
+    private func statusStyle(for status: String) -> (color: NSColor, label: String) {
+        switch status {
+        case "written": return (.systemGreen, "WRITTEN")
+        case "copied":  return (.systemPurple, "COPIED")
+        case "error":   return (.systemRed, "ERROR")
+        case "dry-run": return (.systemTeal, "PREVIEW")
+        case "ignored": return (.systemOrange, "IGNORED")
+        default:        return (.secondaryLabelColor, status.uppercased())
+        }
     }
 
     private func eventHasResume(_ ev: RouterEvent) -> Bool {
         return ev.actions.contains { $0.kind == "resume" || $0.kind == "audit" }
             || ev.rawPreview.lowercased().contains("@@resume")
             || ev.rawPreview.lowercased().contains("@@audit")
+    }
+
+    private func cleanHeadline(for ev: RouterEvent) -> String {
+        let meaningful = ev.actions.filter { $0.kind != "resume" && $0.kind != "audit" && $0.kind != "ai" }
+        if let first = meaningful.first {
+            let shortTarget = URL(fileURLWithPath: first.target).lastPathComponent
+            let displayTarget = first.target.contains("/") ? shortTarget : first.target
+            if meaningful.count == 1 {
+                return "@@\(first.kind) · \(displayTarget.isEmpty ? first.badge : displayTarget)"
+            }
+            return "\(displayTarget.isEmpty ? "@@\(first.kind)" : displayTarget) +\(meaningful.count - 1)"
+        }
+        return ev.summary
+    }
+
+    private func compactPillText(for ev: RouterEvent) -> String {
+        if ev.actions.isEmpty { return statusStyle(for: ev.status).label }
+        let ok = ev.actions.filter { $0.ok }.count
+        let err = ev.actions.count - ok
+        return err > 0 ? "\(ok)/\(ev.actions.count) ok" : "\(ok) ok"
     }
 
     private func updateFilter() {
@@ -399,15 +488,20 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
             return true
         }
 
-        var nextRows: [EntryRow] = []
-        var lastDay = ""
+        var grouped: [(String, [RouterEvent])] = []
         for ev in matching.prefix(150) {
             let d = dayLabel(for: ev.timestamp)
-            if d != lastDay {
-                lastDay = d
-                nextRows.append(.dayHeader(d))
+            if let lastIdx = grouped.indices.last, grouped[lastIdx].0 == d {
+                grouped[lastIdx].1.append(ev)
+            } else {
+                grouped.append((d, [ev]))
             }
-            nextRows.append(.event(ev))
+        }
+
+        var nextRows: [EntryRow] = []
+        for (label, list) in grouped {
+            nextRows.append(.dayHeader(label, list.count))
+            for ev in list { nextRows.append(.event(ev)) }
         }
         rows = nextRows
         tableView.reloadData()
@@ -420,13 +514,17 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
 
     private func moveSelection(delta: Int) {
         guard !rows.isEmpty else { return }
-        var idx = tableView.selectedRow
+        let prev = tableView.selectedRow
+        var idx = prev
         while true {
             idx += delta
             if idx < 0 || idx >= rows.count { return }
             if case .event = rows[idx] {
                 tableView.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
                 tableView.scrollRowToVisible(idx)
+                var refreshSet = IndexSet(integer: idx)
+                if prev >= 0 && prev < rows.count { refreshSet.insert(prev) }
+                tableView.reloadData(forRowIndexes: refreshSet, columnIndexes: IndexSet(integer: 0))
                 updatePreviewAndBadge()
                 return
             }
@@ -452,32 +550,79 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         return []
     }
 
-    private func formatEventForPreview(_ ev: RouterEvent) -> String {
-        var lines: [String] = [
-            "Time:      \(Self.fullFmt.string(from: ev.timestamp))",
-            "Status:    \(ev.status.uppercased())",
-            "Workspace: \(ev.projectName) · from \(ev.sourceApp)",
-            "Summary:   \(ev.summary)"
-        ]
+    private func extractResumeSnippet(from raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        if let rng = raw.range(of: "## @@resume", options: .caseInsensitive) ?? raw.range(of: "@@resume", options: .caseInsensitive) {
+            return String(raw[rng.lowerBound...].prefix(1600)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ""
+    }
+
+    private func buildStyledInspector(_ ev: RouterEvent) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let baseFont = NSFont.systemFont(ofSize: 12, weight: .regular)
+        let boldFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let secFont = NSFont.systemFont(ofSize: 10.5, weight: .bold)
+        let monoFont = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let monoBold = NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
+
+        func add(_ str: String, font: NSFont, color: NSColor, spacingBefore: CGFloat = 0, spacingAfter: CGFloat = 2, indent: CGFloat = 0) {
+            let p = NSMutableParagraphStyle()
+            p.paragraphSpacingBefore = spacingBefore
+            p.paragraphSpacing = spacingAfter
+            p.lineSpacing = 2.5
+            p.firstLineHeadIndent = indent
+            p.headIndent = indent
+            out.append(NSAttributedString(string: str, attributes: [
+                .font: font,
+                .foregroundColor: color,
+                .paragraphStyle: p
+            ]))
+        }
+
+        // Metadata line
+        add("\(ev.projectName) · from \(ev.sourceApp) · \(Self.fullFmt.string(from: ev.timestamp))\n", font: NSFont.systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor, spacingAfter: 6)
+
+        // Actions
         if !ev.actions.isEmpty {
-            lines.append("")
-            lines.append("ACTIONS (\(ev.actions.count)):")
+            add("ACTIONS (\(ev.actions.count))\n", font: secFont, color: .tertiaryLabelColor, spacingBefore: 4, spacingAfter: 4)
             for a in ev.actions {
-                let mark = a.ok ? "✓" : "✖"
-                lines.append("  \(mark) @@\(a.kind) \(a.target)" + (a.detail.isEmpty ? "" : " — \(a.detail)"))
-                for ch in a.changes.prefix(3) {
-                    if !ch.after.isEmpty {
-                        lines.append("     ↳ \(ch.after.prefix(240).replacingOccurrences(of: "\n", with: "\n       "))")
-                    }
+                let mark = a.ok ? "✓ " : "✖ "
+                let markColor: NSColor = a.ok ? .systemGreen : .systemRed
+                add(mark, font: boldFont, color: markColor)
+                add("@@\(a.kind)", font: monoBold, color: .labelColor)
+                if !a.target.isEmpty {
+                    add("  \(a.target)", font: baseFont, color: .labelColor)
+                }
+                add("\n", font: baseFont, color: .labelColor, spacingAfter: 1)
+
+                let cleanDetail = a.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleanDetail.isEmpty {
+                    let shortDet = cleanDetail.components(separatedBy: "\n").prefix(2).joined(separator: " ")
+                    add("\(String(shortDet.prefix(160)))\n", font: NSFont.systemFont(ofSize: 11), color: a.ok ? .secondaryLabelColor : .systemRed, spacingAfter: 3, indent: 16)
+                }
+                if let ch = a.changes.first, !ch.after.isEmpty && a.kind != "replace" {
+                    let snip = ch.after.components(separatedBy: "\n").prefix(3).joined(separator: "\n")
+                    let clip = snip.count > 220 ? String(snip.prefix(220)) + "…" : snip
+                    add("\(clip)\n", font: monoFont, color: .secondaryLabelColor, spacingAfter: 4, indent: 16)
                 }
             }
+        } else {
+            add("\(ev.summary)\n", font: baseFont, color: .secondaryLabelColor, spacingAfter: 8)
         }
-        if !ev.rawPreview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            lines.append("")
-            lines.append("RAW INPUT / RESUME:")
-            lines.append(String(ev.rawPreview.prefix(4000)))
+
+        // Dedicated Resume section
+        let resume = extractResumeSnippet(from: ev.rawPreview)
+        if !resume.isEmpty {
+            add("\nRESUME & AUDIT\n", font: secFont, color: .systemPurple, spacingBefore: 6, spacingAfter: 4)
+            add("\(resume)\n", font: monoFont, color: .labelColor, spacingAfter: 6, indent: 8)
+        } else if !ev.rawPreview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            add("\nRAW PAYLOAD\n", font: secFont, color: .tertiaryLabelColor, spacingBefore: 6, spacingAfter: 4)
+            let clipped = ev.rawPreview.count > 1200 ? String(ev.rawPreview.prefix(1200)) + "\n…" : ev.rawPreview
+            add("\(clipped)\n", font: monoFont, color: .secondaryLabelColor, spacingAfter: 4, indent: 8)
         }
-        return lines.joined(separator: "\n")
+
+        return out
     }
 
     private func formatExportPayload(_ list: [RouterEvent], resumeOnly: Bool) -> String {
@@ -498,15 +643,18 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
                 } else {
                     rLines.append("- \(ev.summary)")
                 }
-                if ev.rawPreview.lowercased().contains("@@resume") || ev.rawPreview.lowercased().contains("@@audit") {
-                    if let rng = ev.rawPreview.range(of: "## @@resume", options: .caseInsensitive) ?? ev.rawPreview.range(of: "@@resume", options: .caseInsensitive) {
-                        rLines.append("")
-                        rLines.append(String(ev.rawPreview[rng.lowerBound...].prefix(1600)))
-                    }
-                }
+                let res = extractResumeSnippet(from: ev.rawPreview)
+                if !res.isEmpty { rLines.append("\n\(res)") }
                 chunks.append(rLines.joined(separator: "\n"))
             } else {
-                chunks.append("## [\(stamp)] \(ev.projectName) · \(ev.status.uppercased()) · from \(ev.sourceApp)\n```text\n\(formatEventForPreview(ev))\n```")
+                var body = ["## [\(stamp)] \(ev.projectName) · \(ev.status.uppercased()) · from \(ev.sourceApp)"]
+                for a in ev.actions {
+                    body.append("- \(a.ok ? "✓" : "✖") `@@\(a.kind)` `\(a.target)` — \(a.detail)")
+                }
+                if !ev.rawPreview.isEmpty {
+                    body.append("\n```markdown\n\(String(ev.rawPreview.prefix(4000)))\n```")
+                }
+                chunks.append(body.joined(separator: "\n"))
             }
         }
         return chunks.joined(separator: "\n\n")
@@ -515,10 +663,20 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
     private func updatePreviewAndBadge() {
         let r = tableView.selectedRow
         if r >= 0 && r < rows.count, case .event(let ev) = rows[r] {
-            previewTitleLbl.stringValue = "\(Self.timeFmt.string(from: ev.timestamp)) · \(ev.projectName) · \(ev.status.uppercased())"
-            previewTextView.string = formatEventForPreview(ev)
+            let st = statusStyle(for: ev.status)
+            previewBadgeBox.fillColor = st.color.withAlphaComponent(0.16)
+            previewBadgeLbl.stringValue = st.label
+            previewBadgeLbl.textColor = st.color
+            previewTitleLbl.stringValue = cleanHeadline(for: ev)
+            previewTimeLbl.stringValue = Self.timeFmt.string(from: ev.timestamp)
+            previewTextView.textStorage?.setAttributedString(buildStyledInspector(ev))
+            previewTextView.scrollToBeginningOfDocument(nil)
         } else {
+            previewBadgeBox.fillColor = NSColor.labelColor.withAlphaComponent(0.08)
+            previewBadgeLbl.stringValue = "NONE"
+            previewBadgeLbl.textColor = .secondaryLabelColor
             previewTitleLbl.stringValue = L10n.t("Select an activity item", "Sélectionnez une activité")
+            previewTimeLbl.stringValue = ""
             previewTextView.string = ""
         }
 
@@ -550,6 +708,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         let r = sender.tag
         guard r >= 0 && r < rows.count, case .event(let ev) = rows[r] else { return }
         if sender.state == .on { stagedIds.insert(ev.id) } else { stagedIds.remove(ev.id) }
+        tableView.reloadData(forRowIndexes: IndexSet(integer: r), columnIndexes: IndexSet(integer: 0))
         updatePreviewAndBadge()
     }
 
@@ -566,12 +725,13 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         switch rows[row] {
-        case .dayHeader: return 24
-        case .event:     return 50
+        case .dayHeader: return 26
+        case .event:     return 52
         }
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        tableView.reloadData()
         updatePreviewAndBadge()
     }
 
@@ -580,19 +740,42 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         let cell = NSTableCellView()
 
         switch rows[row] {
-        case .dayHeader(let label):
-            let lbl = NSTextField(labelWithString: label)
+        case .dayHeader(let label, let count):
+            let lbl = NSTextField(labelWithString: "\(label) · \(count)")
             lbl.translatesAutoresizingMaskIntoConstraints = false
-            lbl.font = NSFont.systemFont(ofSize: 11, weight: .bold)
-            lbl.textColor = .secondaryLabelColor
+            lbl.font = NSFont.systemFont(ofSize: 10.5, weight: .bold)
+            lbl.textColor = .tertiaryLabelColor
             cell.addSubview(lbl)
             NSLayoutConstraint.activate([
                 lbl.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 10),
-                lbl.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+                lbl.centerYAnchor.constraint(equalTo: cell.centerYAnchor, constant: 2)
             ])
             return cell
 
         case .event(let ev):
+            let isSelected = (tableView.selectedRow == row)
+            let isStaged = stagedIds.contains(ev.id)
+            let st = statusStyle(for: ev.status)
+
+            let card = NSBox()
+            card.boxType = .custom
+            card.cornerRadius = 8
+            card.contentViewMargins = .zero
+            card.translatesAutoresizingMaskIntoConstraints = false
+            if isSelected {
+                card.fillColor = NSColor.controlAccentColor.withAlphaComponent(isLightThemeActive() ? 0.12 : 0.18)
+                card.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.42)
+                card.borderWidth = 1
+            } else if isStaged {
+                card.fillColor = NSColor.systemPurple.withAlphaComponent(0.08)
+                card.borderColor = NSColor.systemPurple.withAlphaComponent(0.28)
+                card.borderWidth = 0.75
+            } else {
+                card.fillColor = .clear
+                card.borderColor = .clear
+                card.borderWidth = 0
+            }
+
             let rowStack = NSStackView()
             rowStack.translatesAutoresizingMaskIntoConstraints = false
             rowStack.orientation = .horizontal
@@ -600,25 +783,14 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
             rowStack.spacing = 8
 
             let chk = NSButton(checkboxWithTitle: "", target: self, action: #selector(onCheckboxClicked(_:)))
+            chk.state = isStaged ? .on : .off
             chk.tag = row
-            chk.state = stagedIds.contains(ev.id) ? .on : .off
             rowStack.addArrangedSubview(chk)
-
-            let statusColor: NSColor = {
-                switch ev.status {
-                case "written": return .systemGreen
-                case "copied":  return .systemPurple
-                case "error":   return .systemRed
-                case "dry-run": return .systemTeal
-                case "ignored": return .systemOrange
-                default:        return .secondaryLabelColor
-                }
-            }()
 
             let dot = NSView()
             dot.wantsLayer = true
             dot.layer?.cornerRadius = 3.5
-            dot.layer?.backgroundColor = statusColor.cgColor
+            dot.layer?.backgroundColor = st.color.cgColor
             dot.translatesAutoresizingMaskIntoConstraints = false
             dot.widthAnchor.constraint(equalToConstant: 7).isActive = true
             dot.heightAnchor.constraint(equalToConstant: 7).isActive = true
@@ -627,28 +799,65 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
             let infoStack = NSStackView()
             infoStack.orientation = .vertical
             infoStack.alignment = .leading
-            infoStack.spacing = 1
+            infoStack.spacing = 2
             infoStack.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
-            let topLbl = NSTextField(labelWithString: ev.summary)
-            topLbl.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-            topLbl.lineBreakMode = .byTruncatingTail
+            let topLbl = NSTextField(labelWithString: cleanHeadline(for: ev))
+            topLbl.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+            topLbl.textColor = .labelColor
+            topLbl.lineBreakMode = .byTruncatingMiddle
             topLbl.setContentCompressionResistancePriority(.init(1), for: .horizontal)
             infoStack.addArrangedSubview(topLbl)
 
-            let resumeTag = eventHasResume(ev) ? " · resume" : ""
-            let subLbl = NSTextField(labelWithString: "\(Self.timeFmt.string(from: ev.timestamp)) · \(ev.projectName) · \(ev.sourceApp)\(resumeTag)")
+            let resumePart = eventHasResume(ev) ? " · resume" : ""
+            let subLbl = NSTextField(labelWithString: "\(Self.timeFmt.string(from: ev.timestamp)) · \(ev.projectName) · \(ev.sourceApp)\(resumePart)")
             subLbl.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
             subLbl.textColor = .secondaryLabelColor
             subLbl.lineBreakMode = .byTruncatingTail
             infoStack.addArrangedSubview(subLbl)
 
             rowStack.addArrangedSubview(infoStack)
-            cell.addSubview(rowStack)
+
+            let rSp = NSView()
+            rSp.setContentHuggingPriority(.init(1), for: .horizontal)
+            rowStack.addArrangedSubview(rSp)
+
+            let pill = NSBox()
+            pill.boxType = .custom
+            pill.cornerRadius = 5
+            pill.borderWidth = 0
+            pill.contentViewMargins = .zero
+            pill.fillColor = st.color.withAlphaComponent(0.14)
+            let pLbl = NSTextField(labelWithString: compactPillText(for: ev))
+            pLbl.font = NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold)
+            pLbl.textColor = st.color
+            pLbl.translatesAutoresizingMaskIntoConstraints = false
+            if let pc = pill.contentView {
+                pc.addSubview(pLbl)
+                NSLayoutConstraint.activate([
+                    pLbl.topAnchor.constraint(equalTo: pc.topAnchor, constant: 2),
+                    pLbl.bottomAnchor.constraint(equalTo: pc.bottomAnchor, constant: -2),
+                    pLbl.leadingAnchor.constraint(equalTo: pc.leadingAnchor, constant: 6),
+                    pLbl.trailingAnchor.constraint(equalTo: pc.trailingAnchor, constant: -6)
+                ])
+            }
+            rowStack.addArrangedSubview(pill)
+
+            if let cc = card.contentView {
+                cc.addSubview(rowStack)
+                NSLayoutConstraint.activate([
+                    rowStack.leadingAnchor.constraint(equalTo: cc.leadingAnchor, constant: 8),
+                    rowStack.trailingAnchor.constraint(equalTo: cc.trailingAnchor, constant: -10),
+                    rowStack.centerYAnchor.constraint(equalTo: cc.centerYAnchor)
+                ])
+            }
+
+            cell.addSubview(card)
             NSLayoutConstraint.activate([
-                rowStack.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 8),
-                rowStack.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
-                rowStack.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+                card.topAnchor.constraint(equalTo: cell.topAnchor, constant: 1),
+                card.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -1),
+                card.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+                card.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4)
             ])
             return cell
         }
