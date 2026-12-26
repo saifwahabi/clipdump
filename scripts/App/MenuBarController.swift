@@ -18,6 +18,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     var searchController: RealtimeSearchController?
     var dumpSkillsController: DumpSkillsController?
     var dumpPlansController: DumpPlansController?
+    var dumpActivityController: DumpActivityController?
     var mainWindowController: MainAppWindowController?
     var openWindowOnLaunch: Bool = false
     private var hotKeyRefs: [EventHotKeyRef?] = []
@@ -215,6 +216,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
         dumpSkillsController = DumpSkillsController()
         dumpPlansController = DumpPlansController()
+        dumpActivityController = DumpActivityController()
         NotificationCenter.default.addObserver(forName: .routerSkillsDidChange, object: nil, queue: .main) { [weak self] _ in
             self?.rebuildMenu()
         }
@@ -296,16 +298,19 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         var refD: EventHotKeyRef?
         var refS: EventHotKeyRef?
         var refP: EventHotKeyRef?
+        var refA: EventHotKeyRef?
         let idD = EventHotKeyID(signature: OSType(0x444D5053), id: 1)
         let idS = EventHotKeyID(signature: OSType(0x444D5053), id: 2)
         let idP = EventHotKeyID(signature: OSType(0x444D5053), id: 3)
+        let idA = EventHotKeyID(signature: OSType(0x444D5053), id: 4)
 
         let stD = RegisterEventHotKey(UInt32(kVK_ANSI_D), modifiers, idD, GetEventDispatcherTarget(), 0, &refD)
         let stS = RegisterEventHotKey(UInt32(kVK_ANSI_S), modifiers, idS, GetEventDispatcherTarget(), 0, &refS)
         let stP = RegisterEventHotKey(UInt32(kVK_ANSI_P), modifiers, idP, GetEventDispatcherTarget(), 0, &refP)
-        hotKeyRefs = [refD, refS, refP]
+        let stA = RegisterEventHotKey(UInt32(kVK_ANSI_A), modifiers, idA, GetEventDispatcherTarget(), 0, &refA)
+        hotKeyRefs = [refD, refS, refP, refA]
 
-        if stD == noErr || stS == noErr || stP == noErr {
+        if stD == noErr || stS == noErr || stP == noErr || stA == noErr {
             var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
             InstallEventHandler(GetEventDispatcherTarget(), { (_, event, userData) -> OSStatus in
                 let controller = Unmanaged<MenuBarController>.fromOpaque(userData!).takeUnretainedValue()
@@ -325,12 +330,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                     switch hkID.id {
                     case 2: controller.onDumpSkills()
                     case 3: controller.onDumpPlans()
+                    case 4: controller.onDumpActivity()
                     default: controller.onDumpSrc()
                     }
                 }
                 return noErr
             }, 1, &eventType, UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()), nil)
-            print("\(ui.bold(ui.cyan("◆ router active:"))) \(ui.green("⌘⇧D")) Dump Src · \(ui.green("⌘⇧S")) Dump Skills · \(ui.green("⌘⇧P")) Dump Plans")
+            print("\(ui.bold(ui.cyan("◆ router active:"))) \(ui.green("⌘⇧D")) Dump Src · \(ui.green("⌘⇧S")) Dump Skills · \(ui.green("⌘⇧P")) Dump Plans · \(ui.green("⌘⇧A")) Activity")
         }
     }
 
@@ -396,6 +402,10 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         dumpPlansItem.target = self
         dumpPlansItem.isEnabled = (root != nil)
         menu.addItem(dumpPlansItem)
+
+        let dumpActivityItem = NSMenuItem(title: L10n.t("Activity Picker (⌘⇧A)…", "Activité rapide (⌘⇧A)…"), action: #selector(onDumpActivity), keyEquivalent: "")
+        dumpActivityItem.target = self
+        menu.addItem(dumpActivityItem)
 
         let mgrItem = NSMenuItem(title: L10n.t("Copy Manager Prompt", "Copier le Gestionnaire"), action: #selector(onCopyManagerPrompt), keyEquivalent: "")
         mgrItem.target = self
@@ -580,6 +590,19 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     @objc func onDumpSkills() {
         setRouterState(.normal)
         dumpSkillsController?.show(onCopied: { [weak self] _, _ in
+            self?.syncPasteboardSnapshot()
+            self?.setRouterState(.copied, holdDuration: 1.4)
+        }, onDismiss: { [weak self] in
+            guard let self = self else { return }
+            let baseState: RouterState = self.active ? .normal : .paused
+            self.currentState = baseState
+            self.syncStateAppearance()
+        })
+    }
+
+    @objc func onDumpActivity() {
+        setRouterState(.normal)
+        dumpActivityController?.show(onCopied: { [weak self] _, _ in
             self?.syncPasteboardSnapshot()
             self?.setRouterState(.copied, holdDuration: 1.4)
         }, onDismiss: { [weak self] in
