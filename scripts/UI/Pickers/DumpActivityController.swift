@@ -25,6 +25,10 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
     private var allEvents: [RouterEvent] = []
     private var rows: [EntryRow] = []
     private var stagedIds = Set<String>()
+    private var lastSelectedRow: Int = -1
+    private var lastPreviewEventId: String = ""
+    private var isUpdatingSelection = false
+    private var searchWork: DispatchWorkItem?
     private var onCopied: ((Int, Int) -> Void)?
     private var onDismiss: (() -> Void)?
     private var keyMonitor: Any?
@@ -47,6 +51,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
     }
 
     deinit {
+        searchWork?.cancel()
         if let m = keyMonitor { NSEvent.removeMonitor(m) }
     }
 
@@ -389,6 +394,8 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         self.onCopied = onCopied
         self.onDismiss = onDismiss
         self.stagedIds.removeAll()
+        self.lastSelectedRow = -1
+        self.lastPreviewEventId = ""
         self.allEvents = EventHistoryStore.shared.events
         self.searchField.stringValue = ""
         updateFilter()
@@ -396,13 +403,11 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(searchField)
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.splitView.setPosition(max(360, self.splitView.bounds.width * 0.49), ofDividerAt: 0)
-        }
     }
 
     func hidePanel() {
+        guard window.isVisible else { return }
+        searchWork?.cancel()
         window.orderOut(nil)
         onDismiss?()
     }
@@ -414,7 +419,12 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        updateFilter()
+        searchWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.updateFilter()
+        }
+        searchWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
     }
 
     @objc private func onFilterChanged() {
@@ -489,7 +499,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         }
 
         var grouped: [(String, [RouterEvent])] = []
-        for ev in matching.prefix(150) {
+        for ev in matching.prefix(60) {
             let d = dayLabel(for: ev.timestamp)
             if let lastIdx = grouped.indices.last, grouped[lastIdx].0 == d {
                 grouped[lastIdx].1.append(ev)
@@ -503,29 +513,55 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
             nextRows.append(.dayHeader(label, list.count))
             for ev in list { nextRows.append(.event(ev)) }
         }
+        isUpdatingSelection = true
         rows = nextRows
+        lastSelectedRow = -1
         tableView.reloadData()
 
         if let firstEventRow = rows.firstIndex(where: { if case .event = $0 { return true }; return false }) {
             tableView.selectRowIndexes(IndexSet(integer: firstEventRow), byExtendingSelection: false)
+            lastSelectedRow = firstEventRow
+            applyRowStyle(at: firstEventRow)
         }
+        isUpdatingSelection = false
         updatePreviewAndBadge()
+    }
+
+    private func applyRowStyle(at row: Int) {
+        guard row >= 0 && row < rows.count,
+              case .event(let ev) = rows[row],
+              let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) else { return }
+        let isSelected = (tableView.selectedRow == row)
+        let isStaged = stagedIds.contains(ev.id)
+        if let card = cell.subviews.first(where: { $0.identifier?.rawValue == "rowCard" }) as? NSBox {
+            if isSelected {
+                card.fillColor = NSColor.controlAccentColor.withAlphaComponent(isLightThemeActive() ? 0.12 : 0.18)
+                card.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.42)
+                card.borderWidth = 1
+            } else if isStaged {
+                card.fillColor = NSColor.systemPurple.withAlphaComponent(0.08)
+                card.borderColor = NSColor.systemPurple.withAlphaComponent(0.28)
+                card.borderWidth = 0.75
+            } else {
+                card.fillColor = .clear
+                card.borderColor = .clear
+                card.borderWidth = 0
+            }
+            if let chk = card.contentView?.subviews.first?.subviews.first(where: { $0 is NSButton }) as? NSButton {
+                chk.state = isStaged ? .on : .off
+            }
+        }
     }
 
     private func moveSelection(delta: Int) {
         guard !rows.isEmpty else { return }
-        let prev = tableView.selectedRow
-        var idx = prev
+        var idx = tableView.selectedRow
         while true {
             idx += delta
             if idx < 0 || idx >= rows.count { return }
             if case .event = rows[idx] {
                 tableView.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
                 tableView.scrollRowToVisible(idx)
-                var refreshSet = IndexSet(integer: idx)
-                if prev >= 0 && prev < rows.count { refreshSet.insert(prev) }
-                tableView.reloadData(forRowIndexes: refreshSet, columnIndexes: IndexSet(integer: 0))
-                updatePreviewAndBadge()
                 return
             }
         }
@@ -535,7 +571,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         let r = tableView.selectedRow
         guard r >= 0 && r < rows.count, case .event(let ev) = rows[r] else { return }
         if stagedIds.contains(ev.id) { stagedIds.remove(ev.id) } else { stagedIds.insert(ev.id) }
-        tableView.reloadData(forRowIndexes: IndexSet(integer: r), columnIndexes: IndexSet(integer: 0))
+        applyRowStyle(at: r)
         updatePreviewAndBadge()
     }
 
@@ -663,15 +699,22 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
     private func updatePreviewAndBadge() {
         let r = tableView.selectedRow
         if r >= 0 && r < rows.count, case .event(let ev) = rows[r] {
-            let st = statusStyle(for: ev.status)
-            previewBadgeBox.fillColor = st.color.withAlphaComponent(0.16)
-            previewBadgeLbl.stringValue = st.label
-            previewBadgeLbl.textColor = st.color
-            previewTitleLbl.stringValue = cleanHeadline(for: ev)
-            previewTimeLbl.stringValue = Self.timeFmt.string(from: ev.timestamp)
-            previewTextView.textStorage?.setAttributedString(buildStyledInspector(ev))
-            previewTextView.scrollToBeginningOfDocument(nil)
-        } else {
+            if ev.id != lastPreviewEventId {
+                lastPreviewEventId = ev.id
+                let st = statusStyle(for: ev.status)
+                previewBadgeBox.fillColor = st.color.withAlphaComponent(0.16)
+                previewBadgeLbl.stringValue = st.label
+                previewBadgeLbl.textColor = st.color
+                previewTitleLbl.stringValue = cleanHeadline(for: ev)
+                previewTimeLbl.stringValue = Self.timeFmt.string(from: ev.timestamp)
+                let attr = buildStyledInspector(ev)
+                previewTextView.textStorage?.beginEditing()
+                previewTextView.textStorage?.setAttributedString(attr)
+                previewTextView.textStorage?.endEditing()
+                previewTextView.scrollToBeginningOfDocument(nil)
+            }
+        } else if !lastPreviewEventId.isEmpty {
+            lastPreviewEventId = ""
             previewBadgeBox.fillColor = NSColor.labelColor.withAlphaComponent(0.08)
             previewBadgeLbl.stringValue = "NONE"
             previewBadgeLbl.textColor = .secondaryLabelColor
@@ -708,7 +751,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
         let r = sender.tag
         guard r >= 0 && r < rows.count, case .event(let ev) = rows[r] else { return }
         if sender.state == .on { stagedIds.insert(ev.id) } else { stagedIds.remove(ev.id) }
-        tableView.reloadData(forRowIndexes: IndexSet(integer: r), columnIndexes: IndexSet(integer: 0))
+        applyRowStyle(at: r)
         updatePreviewAndBadge()
     }
 
@@ -731,7 +774,12 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        tableView.reloadData()
+        guard !isUpdatingSelection else { return }
+        let old = lastSelectedRow
+        let new = tableView.selectedRow
+        lastSelectedRow = new
+        if old >= 0 && old != new { applyRowStyle(at: old) }
+        if new >= 0 { applyRowStyle(at: new) }
         updatePreviewAndBadge()
     }
 
@@ -758,6 +806,7 @@ final class DumpActivityController: NSObject, NSTextFieldDelegate, NSTableViewDa
             let st = statusStyle(for: ev.status)
 
             let card = NSBox()
+            card.identifier = NSUserInterfaceItemIdentifier("rowCard")
             card.boxType = .custom
             card.cornerRadius = 8
             card.contentViewMargins = .zero
