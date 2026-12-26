@@ -74,7 +74,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         }
         if rebuildUI {
             rebuildMenu()
-            mainWindowController?.invalidateTabs([.dashboard, .projects, .activity, .git, .sources])
+            mainWindowController?.invalidateTabs([.dashboard, .projects, .activity, .git, .permissions])
         }
     }
 
@@ -232,6 +232,12 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
         if openWindowOnLaunch {
             openDashboard()
+        } else {
+            // Silently pre-warm the window & tabs off-screen after launch so opening is instant
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                guard let self = self, self.mainWindowController == nil else { return }
+                self.mainWindowController = MainAppWindowController(controller: self)
+            }
         }
     }
 
@@ -537,6 +543,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     }
 
     @objc func openPermissions() {
+        mainWindowController?.securitySegmentIndex = 0
+        mainWindowController?.dirtyTabs.insert(.permissions)
         openDashboardTab(.permissions)
     }
 

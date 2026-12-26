@@ -2,13 +2,29 @@ import Foundation
 import AppKit
 import QuartzCore
 
+private var symbolRenderCache: [String: NSImage] = [:]
+
+func clearSymbolCache() {
+    symbolRenderCache.removeAll(keepingCapacity: true)
+}
+
 func makeSymbol(_ name: String, pointSize: CGFloat = 15, weight: NSFont.Weight = .medium, color: NSColor? = nil) -> NSImage? {
     guard #available(macOS 11.0, *) else { return nil }
+    let colorKey: String = {
+        guard let c = color?.usingColorSpace(.sRGB) else { return "tpl" }
+        return String(format: "%.2f,%.2f,%.2f,%.2f", c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent)
+    }()
+    let cacheKey = "\(name)|\(pointSize)|\(weight.rawValue)|\(colorKey)"
+    if Thread.isMainThread, let cached = symbolRenderCache[cacheKey] {
+        return cached
+    }
+
     var image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
     if #available(macOS 12.0, *), let img = image {
         let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
         image = img.withSymbolConfiguration(config)
     }
+    let result: NSImage?
     if let color = color, let img = image {
         let tinted = NSImage(size: img.size, flipped: false) { rect in
             img.draw(in: rect)
@@ -17,9 +33,15 @@ func makeSymbol(_ name: String, pointSize: CGFloat = 15, weight: NSFont.Weight =
             return true
         }
         tinted.isTemplate = false
-        return tinted
+        result = tinted
+    } else {
+        result = image
     }
-    return image
+    if Thread.isMainThread, let res = result {
+        if symbolRenderCache.count > 400 { symbolRenderCache.removeAll(keepingCapacity: true) }
+        symbolRenderCache[cacheKey] = res
+    }
+    return result
 }
 
 func abbreviateHomePath(_ path: String) -> String {

@@ -9,8 +9,8 @@ const MODE_HINTS = {
 };
 
 const PASTE_HINTS = {
-  "dump-only": "Auto-pastes only verified Source: dump-src outputs.",
-  "bundles-and-errors": "Only auto-pastes # CONTEXT BUNDLE and # CLIPDUMP ACTION ERRORS.",
+  "dump-only": "Auto-pastes verified Clip Dump reports, reads, and errors.",
+  "bundles-and-errors": "Only auto-pastes multi-action # CLIP DUMP REPORT and error reports.",
   "all-text": "Auto-pastes any newly copied clipboard text."
 };
 

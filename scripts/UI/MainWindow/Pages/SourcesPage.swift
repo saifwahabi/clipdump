@@ -9,47 +9,54 @@ extension MainAppWindowController {
     func reloadSourcesView() {
         let stack = sourcesStack!
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-
-        let headerRow = NSStackView()
-        headerRow.orientation = .horizontal
-        headerRow.alignment = .centerY
-
-        let titleStack = NSStackView()
-        titleStack.orientation = .vertical
-        titleStack.alignment = .leading
-        titleStack.spacing = 4
-
-        let titleLbl = NSTextField(labelWithString: L10n.t("Trusted Apps", "Applications autorisées"))
-        titleLbl.font = NSFont.systemFont(ofSize: 22, weight: .bold)
-        let subLbl = NSTextField(labelWithString: L10n.t(
-            "Choose which apps can trigger actions when you copy text.",
-            "Choisissez quelles applications peuvent déclencher des actions lors d'une copie."
-        ))
-        subLbl.font = NSFont.systemFont(ofSize: 13)
-        subLbl.textColor = .secondaryLabelColor
-        titleStack.addArrangedSubview(titleLbl)
-        titleStack.addArrangedSubview(subLbl)
-        headerRow.addArrangedSubview(titleStack)
-
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        headerRow.addArrangedSubview(spacer)
-
-        if let st = controller?.store {
-            let enableAll = makeActionButton(L10n.t("Allow All", "Tout autoriser"), controlSize: .small) { [weak self] in
-                for item in st.sources { st.setEnabled(item.key, true) }
-                self?.reloadSourcesView()
-            }
-            let disableAll = makeActionButton(L10n.t("Pause All", "Tout bloquer"), controlSize: .small) { [weak self] in
-                for item in st.sources { st.setEnabled(item.key, false) }
-                self?.reloadSourcesView()
-            }
-            headerRow.addArrangedSubview(enableAll)
-            headerRow.addArrangedSubview(disableAll)
+        appendTrustedAppsSection(to: stack, includeHeader: true) { [weak self] in
+            self?.reloadSourcesView()
         }
+    }
 
-        stack.addArrangedSubview(headerRow)
-        headerRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+    func appendTrustedAppsSection(to stack: NSStackView, includeHeader: Bool, onReload: @escaping () -> Void) {
+        if includeHeader {
+            let headerRow = NSStackView()
+            headerRow.orientation = .horizontal
+            headerRow.alignment = .centerY
+
+            let titleStack = NSStackView()
+            titleStack.orientation = .vertical
+            titleStack.alignment = .leading
+            titleStack.spacing = 4
+
+            let titleLbl = NSTextField(labelWithString: L10n.t("Trusted Apps", "Applications autorisées"))
+            titleLbl.font = NSFont.systemFont(ofSize: 22, weight: .bold)
+            let subLbl = NSTextField(labelWithString: L10n.t(
+                "Choose which apps can trigger actions when you copy text.",
+                "Choisissez quelles applications peuvent déclencher des actions lors d'une copie."
+            ))
+            subLbl.font = NSFont.systemFont(ofSize: 13)
+            subLbl.textColor = .secondaryLabelColor
+            titleStack.addArrangedSubview(titleLbl)
+            titleStack.addArrangedSubview(subLbl)
+            headerRow.addArrangedSubview(titleStack)
+
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            headerRow.addArrangedSubview(spacer)
+
+            if let st = controller?.store {
+                let enableAll = makeActionButton(L10n.t("Allow All", "Tout autoriser"), controlSize: .small) {
+                    for item in st.sources { st.setEnabled(item.key, true) }
+                    onReload()
+                }
+                let disableAll = makeActionButton(L10n.t("Pause All", "Tout bloquer"), controlSize: .small) {
+                    for item in st.sources { st.setEnabled(item.key, false) }
+                    onReload()
+                }
+                headerRow.addArrangedSubview(enableAll)
+                headerRow.addArrangedSubview(disableAll)
+            }
+
+            stack.addArrangedSubview(headerRow)
+            headerRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+        }
 
         guard let st = controller?.store else {
             let eStack = NSStackView()
@@ -129,9 +136,9 @@ extension MainAppWindowController {
             rSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
             row.addArrangedSubview(rSpacer)
 
-            let sw = makeActionSwitch(isOn: enabled) { [weak self] newVal in
+            let sw = makeActionSwitch(isOn: enabled) { newVal in
                 st.setEnabled(appName, newVal)
-                self?.reloadSourcesView()
+                onReload()
             }
             row.addArrangedSubview(sw)
 

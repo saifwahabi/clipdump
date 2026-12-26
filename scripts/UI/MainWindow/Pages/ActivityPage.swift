@@ -86,9 +86,21 @@ extension MainAppWindowController {
 
     func reloadActivityCards() {
         let stack = activityStack!
+        let visible = Array(filteredEvents.prefix(activityVisibleLimit))
+        let seg = activityScopeSegmented.selectedSegment
+        let proj = (activityProjectPopup.selectedItem?.representedObject as? String) ?? ""
+        let q = activitySearchField.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
+        let firstId = visible.first?.id ?? ""
+        let expKey = expandedActionKeys.sorted().joined(separator: ",")
+        let rawKey = rawExpandedEventIds.sorted().joined(separator: ",")
+        let renderKey = "\(seg)|\(proj)|\(q)|\(filteredEvents.count)|\(visible.count)|\(firstId)|\(expKey)|\(rawKey)|\(isLightThemeActive())|\(L10n.isFrench)"
+        if renderKey == lastActivityRenderKey && !stack.arrangedSubviews.isEmpty {
+            return
+        }
+        lastActivityRenderKey = renderKey
+
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        let visible = Array(filteredEvents.prefix(activityVisibleLimit))
         if visible.isEmpty {
             let emptyStack = NSStackView()
             emptyStack.orientation = .vertical

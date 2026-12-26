@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Clipboard Bridge",
-  "version": "0.2.0",
+  "version": "0.4.1",
   "description": "Copies the last AI reply (or the reply you're on) to your clipboard via shortcut or automatically on render finish.",
   "browser_specific_settings": {
     "gecko": {

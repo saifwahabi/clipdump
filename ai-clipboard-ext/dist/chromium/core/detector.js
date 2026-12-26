@@ -1,6 +1,6 @@
 (() => {
-  if (globalThis.__aiClipDetectorVer === 3 && globalThis.AIClipDetector) return;
-  globalThis.__aiClipDetectorVer = 3;
+  if (globalThis.__aiClipDetectorVer === 5 && globalThis.AIClipDetector) return;
+  globalThis.__aiClipDetectorVer = 5;
 
   const { hashText } = globalThis.AIClipProtocol;
 
@@ -55,7 +55,7 @@
       });
     }
 
-    function scheduleCheck(delayMs = 900) {
+    function scheduleCheck(delayMs = 320) {
       if (!enabled || !isAlive()) {
         if (!isAlive()) stop();
         return;
@@ -68,21 +68,18 @@
         }
         const currentAdapter = getAdapter();
 
-        // While in post-navigation cooldown, absorb loaded history silently into baseline
         if (Date.now() < navCooldownUntil) {
           if (!currentAdapter.isStreaming()) {
-            const histSnap = snapshotLastReply();
-            baselineHash = histSnap.hash;
+            baselineHash = snapshotLastReply().hash;
             return;
           }
-          // Streaming started immediately in the new chat — clear cooldown!
           navCooldownUntil = 0;
         }
 
         if (currentAdapter.isStreaming()) {
           sawStreaming = true;
           pendingStableHash = "";
-          scheduleCheck(500);
+          scheduleCheck(280);
           return;
         }
 
@@ -91,11 +88,9 @@
         if (!sawStreaming && snap.hash === baselineHash) return;
         if (snap.hash === lastCopiedHash) return;
 
-        // Require two consecutive stable reads before firing auto-copy
-        // (avoids premature copies during Thinking -> Answer pauses)
-        if (pendingStableHash !== snap.hash) {
+        if (!sawStreaming && pendingStableHash !== snap.hash) {
           pendingStableHash = snap.hash;
-          scheduleCheck(900);
+          scheduleCheck(300);
           return;
         }
 
@@ -124,8 +119,20 @@
       if (throttleTimer) return;
       throttleTimer = setTimeout(() => {
         throttleTimer = null;
-        scheduleCheck(900);
-      }, 250);
+        scheduleCheck(320);
+      }, 120);
+    }
+
+    function onNavChange() {
+      if (!isAlive()) {
+        stop();
+        return;
+      }
+      if (location.href !== lastUrl) {
+        lastUrl = location.href;
+        resetBaseline(1200);
+        attachObserver();
+      }
     }
 
     function start() {
@@ -133,29 +140,22 @@
       resetBaseline(0);
       attachObserver();
       if (!navTimer) {
-        navTimer = setInterval(() => {
-          if (!isAlive()) {
-            stop();
-            return;
-          }
-          if (location.href !== lastUrl) {
-            lastUrl = location.href;
-            resetBaseline(1800);
-            attachObserver();
-          } else if (observedRoot && !observedRoot.isConnected) {
-            attachObserver();
-          }
-        }, 500);
+        window.addEventListener("popstate", onNavChange, { passive: true });
+        window.addEventListener("hashchange", onNavChange, { passive: true });
+        navTimer = true;
       }
     }
 
     function stop() {
       clearTimeout(settleTimer);
       clearTimeout(throttleTimer);
-      clearInterval(navTimer);
+      if (navTimer) {
+        window.removeEventListener("popstate", onNavChange);
+        window.removeEventListener("hashchange", onNavChange);
+        navTimer = null;
+      }
       settleTimer = null;
       throttleTimer = null;
-      navTimer = null;
       sawStreaming = false;
       pendingStableHash = "";
       observer?.disconnect();

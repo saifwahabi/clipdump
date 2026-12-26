@@ -361,7 +361,7 @@ final class SkillStore {
 
             ## 3. Plans & Blocs Visuels
             - `## @@ai: <Nom>` · `## @@plan-tree` · `## @@plan-read[: <Titre|all>]` · `## @@plan-search: <motif>`
-            - `## @@plan: <Titre>` (`#append`) · `## @@plan-replace: <Titre>` · `## @@plan-insert: <Titre> après <repère>` · `## @@plan-move` · `## @@plan-delete`
+            - `## @@plan: <Titre>` (`#append`) · `## @@plan-check: [Titre] | <T1,T2..T5|group:Nom|all|q>` · `## @@plan-uncheck` · `## @@plan-group: [Titre] | <Groupe>` · `## @@plan-tasks[: Titre]` (`done:`/`todo:`/`toggle:`/`group:`/`add:`/`note:`/`rename:`/`remove:`/`done-group:`/`done-all`) · `## @@plan-replace: <Titre>` · `## @@plan-insert: <Titre> après <repère>` · `## @@plan-move` · `## @@plan-delete`
             - Blocs supportés : `- [ ]`, ```` ```chart ````, ```` ```mermaid ````, scripts exécutables (`zsh`/`python`/`node`/`swift`), ```` ```actions ```` (`Label | cmd:...`), `<details><summary>...</summary>...</details>`, `> [!TIP]`.
 
             ## 4. Vie Quotidienne macOS (Calendrier, Rappels, Minuteurs, Mail, Messages, Plans)
@@ -372,8 +372,9 @@ final class SkillStore {
             - **Navigation & Raccourcis :** `@@open: <url> [| App]`, `@@reveal: <chemin>`, `@@app-open: <App>`, `@@maps: <lieu>`, `@@maps-route: <de> -> <à> [| transit|walk|drive]`, `@@web-search: <requête> [#google|#youtube|#maps|#github]`, `@@shortcut: <Nom>`
             - **API & WebSocket :** `@@api-secrets` (noms Keychain uniquement), `@@api: <METHOD> <url> [#confirm]` (lignes `header`/`query`/`timeout:`/`body:`, `POST`/`PUT`/`PATCH`/`DELETE` confirmés, secrets `{{secret:NAME}}` masqués en `[REDACTED:NAME]`), `@@ws: <ws://|wss://url>` (`header`/`timeout:`/`expect:`/`send:`)
 
-            ## 5. Compétences (Skills)
+            ## 5. Compétences & Actions
             - `@@skill-tree`, `@@skill-read: <dossier/fichier.md>`, `@@skill-search`, `@@skill-create`, `@@skill-edit`, `@@skill-insert`, `@@skill-move`, `@@skill-delete`, `@@skill-enable`, `@@skill-disable`
+            - `## @@actions-read[: <groupe|action>]` (`@@help`) : consulter la description et la syntaxe de toutes les actions
 
             ## Compétences actives disponibles
             \(catalogLines)
@@ -395,7 +396,7 @@ final class SkillStore {
 
             ## 3. Project Plans & Rich UI
             - `## @@ai: <ModelName>` · `## @@plan-tree[: <q>]` · `## @@plan-read[: <title|all>]` · `## @@plan-search: <q>`
-            - `## @@plan: <Title>` (`#append`) · `## @@plan-replace: <Title>` · `## @@plan-insert: <Title> after <anchor>` · `## @@plan-move` · `## @@plan-delete`
+            - `## @@plan: <Title>` (`#append`) · `## @@plan-check: [Title] | <T1,T2..T5|group:Name|all|q>` · `## @@plan-uncheck` · `## @@plan-group: [Title] | <Group>` · `## @@plan-tasks[: Title]` (`done:`/`todo:`/`toggle:`/`group:`/`add:`/`note:`/`rename:`/`remove:`/`done-group:`/`done-all`) · `## @@plan-replace: <Title>` · `## @@plan-insert: <Title> after <anchor>` · `## @@plan-move` · `## @@plan-delete`
             - Rich UI rendered natively: `- [ ]` checkboxes, ```` ```chart ```` JSON (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`), ```` ```mermaid ```` (`flowchart`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`), runnable scripts (`zsh`/`python`/`node`/`swift`), ```` ```actions ```` (`Label | cmd:...` / `term:...` / `url:...` / `copy:...`), `<details><summary>...</summary>...</details>`, `> [!TIP]` callouts, tables.
 
             ## 4. Native macOS Life Suite (Zero-Idle)
@@ -406,8 +407,9 @@ final class SkillStore {
             - **Navigation & Shortcuts:** `@@open: <url> [| App]`, `@@reveal: <path>`, `@@app-open: <App>`, `@@maps: <place> [#apple]`, `@@maps-route: <from> -> <to> [| transit|walk|drive] [#apple]`, `@@web-search: <q> [#google|#youtube|#maps|#github|#perplexity]`, `@@shortcut: <Name>`
             - **API & WebSocket:** `@@api-secrets` (Keychain key names only), `@@api: <METHOD> <url> [#confirm]` (`header`/`query`/`timeout:`/`body:` lines; `POST`/`PUT`/`PATCH`/`DELETE` confirm first; `{{secret:NAME}}` substituted in memory and scrubbed as `[REDACTED:NAME]`), `@@ws: <ws://|wss://url>` (`header`/`timeout:`/`expect:`/`send:`)
 
-            ## 5. Skills Catalog
+            ## 5. Skills & Actions Catalog
             - Manage skills via `@@skill-tree`, `@@skill-read: <folder/file.md>`, `@@skill-search`, `@@skill-create`, `@@skill-edit`, `@@skill-insert`, `@@skill-move`, `@@skill-delete`, `@@skill-enable`, `@@skill-disable`.
+            - Inspect any action's description and syntax via `## @@actions-read[: <group|action>]` (`@@help`).
 
             ## Active Skills
             \(catalogLines)

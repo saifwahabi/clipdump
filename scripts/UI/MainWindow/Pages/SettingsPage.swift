@@ -593,7 +593,7 @@ extension MainAppWindowController {
         c2Stack.addArrangedSubview(sSep3)
         sSep3.widthAnchor.constraint(equalTo: c2Stack.widthAnchor, constant: -32).isActive = true
 
-        let timeouts: [Double] = [15, 30, 60, 120]
+        let timeouts: [Double] = [15, 30, 60, 120, 300]
         let timePopup = NSPopUpButton(frame: .zero, pullsDown: false)
         for sec in timeouts { timePopup.addItem(withTitle: "\(Int(sec)) \(L10n.t("seconds", "secondes"))") }
         if let idx = timeouts.firstIndex(of: ps.commandTimeoutSeconds) { timePopup.selectItem(at: idx) }

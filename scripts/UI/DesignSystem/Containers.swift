@@ -11,9 +11,12 @@ func makeScrollableStackPane() -> (scroll: NSScrollView, stack: NSStackView) {
     scroll.hasVerticalScroller = true
     scroll.drawsBackground = false
     scroll.borderType = .noBorder
+    scroll.wantsLayer = true
+    scroll.contentView.wantsLayer = true
 
     let doc = FlippedDocumentView()
     doc.translatesAutoresizingMaskIntoConstraints = false
+    doc.wantsLayer = true
     scroll.documentView = doc
 
     let stack = NSStackView()
@@ -59,6 +62,8 @@ func makeGlassCardBox(highlighted: Bool = false, innerStack: NSStackView) -> NSB
             : NSColor.labelColor.withAlphaComponent(0.09)
     }
     box.borderWidth = highlighted ? 1.0 : 0.75
+    box.wantsLayer = true
+    box.canDrawConcurrently = true
     box.translatesAutoresizingMaskIntoConstraints = false
 
     innerStack.translatesAutoresizingMaskIntoConstraints = false

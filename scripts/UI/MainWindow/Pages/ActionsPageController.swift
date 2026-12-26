@@ -2,7 +2,13 @@ import Foundation
 import AppKit
 import QuartzCore
 
-final class ActionsPageController: NSObject, NSSearchFieldDelegate {
+final class ActionsPageController: NSObject, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    private enum RowItem {
+        case sectionHeader(meta: ActionGroupMeta, count: Int)
+        case actionPair(first: ClipDumpAction.Type, second: ClipDumpAction.Type?)
+        case empty
+    }
+
     let view = NSView()
     weak var menuController: MenuBarController?
 
@@ -12,9 +18,18 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
     private var groupPopup: NSPopUpButton!
     private var kindSeg: NSSegmentedControl!
     private var searchField: NSSearchField!
-    private var galleryScroll: NSScrollView!
-    private var galleryStack: NSStackView!
+    private var tableScroll: NSScrollView!
+    private var tableView: NSTableView!
+    private var tableColumn: NSTableColumn!
+
+    private var rows: [RowItem] = []
+    private var rowHeights: [CGFloat] = []
+    private var cellCache: [Int: NSTableCellView] = [:]
     private var lastTwoColState: Bool = true
+    private var lastRenderKey: String = ""
+    private var lastPopupLang: Bool? = nil
+    private var lastLayoutWidth: CGFloat = 0
+    private var searchWork: DispatchWorkItem?
 
     init(menuController: MenuBarController?) {
         self.menuController = menuController
@@ -97,16 +112,33 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
         searchField.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         filterBar.addArrangedSubview(searchField)
 
-        let pane = makeScrollableStackPane()
-        galleryScroll = pane.scroll
-        galleryScroll.translatesAutoresizingMaskIntoConstraints = false
-        galleryStack = pane.stack
-        galleryStack.edgeInsets = NSEdgeInsets(top: 8, left: 28, bottom: 28, right: 28)
-        galleryStack.spacing = 16
+        tableScroll = NSScrollView()
+        tableScroll.translatesAutoresizingMaskIntoConstraints = false
+        tableScroll.hasVerticalScroller = true
+        tableScroll.drawsBackground = false
+        tableScroll.borderType = .noBorder
+        tableScroll.wantsLayer = true
+        tableScroll.contentView.wantsLayer = true
+
+        tableView = NSTableView()
+        tableView.headerView = nil
+        tableView.backgroundColor = .clear
+        tableView.selectionHighlightStyle = .none
+        tableView.intercellSpacing = NSSize(width: 0, height: 10)
+        tableView.usesAutomaticRowHeights = false
+        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        tableView.dataSource = self
+        tableView.delegate = self
+
+        tableColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("actionRow"))
+        tableColumn.resizingMask = .autoresizingMask
+        tableView.addTableColumn(tableColumn)
+
+        tableScroll.documentView = tableView
 
         view.addSubview(headerRow)
         view.addSubview(filterBar)
-        view.addSubview(galleryScroll)
+        view.addSubview(tableScroll)
 
         NSLayoutConstraint.activate([
             headerRow.topAnchor.constraint(equalTo: view.topAnchor, constant: 18),
@@ -117,10 +149,10 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
             filterBar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
             filterBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
 
-            galleryScroll.topAnchor.constraint(equalTo: filterBar.bottomAnchor, constant: 12),
-            galleryScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            galleryScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            galleryScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            tableScroll.topAnchor.constraint(equalTo: filterBar.bottomAnchor, constant: 12),
+            tableScroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableScroll.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
         reloadGroupPopup()
@@ -153,18 +185,32 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
         }
     }
 
-    func reload() {
-        titleLbl.stringValue = L10n.t("Actions Gallery", "Galerie des actions")
-        copyRefBtn.title = L10n.t("Copy Reference for AI", "Copier la référence IA")
-        searchField.placeholderString = L10n.t("Search @@action, alias, description…", "Rechercher @@action, alias, description…")
-        kindSeg.setLabel(L10n.t("All", "Tout"), forSegment: 0)
-        kindSeg.setLabel(L10n.t("Read", "Lecture"), forSegment: 1)
-        kindSeg.setLabel(L10n.t("Mutating / Exec", "Action / Exec"), forSegment: 2)
-        reloadGroupPopup()
+    func reload(force: Bool = false) {
+        if lastPopupLang != L10n.isFrench || groupPopup.numberOfItems == 0 {
+            lastPopupLang = L10n.isFrench
+            titleLbl.stringValue = L10n.t("Actions Gallery", "Galerie des actions")
+            copyRefBtn.title = L10n.t("Copy Reference for AI", "Copier la référence IA")
+            searchField.placeholderString = L10n.t("Search @@action, alias, description…", "Rechercher @@action, alias, description…")
+            kindSeg.setLabel(L10n.t("All", "Tout"), forSegment: 0)
+            kindSeg.setLabel(L10n.t("Read", "Lecture"), forSegment: 1)
+            kindSeg.setLabel(L10n.t("Mutating / Exec", "Action / Exec"), forSegment: 2)
+            reloadGroupPopup()
+        }
 
         let selectedGroup = (groupPopup.selectedItem?.representedObject as? String) ?? ""
         let kindFilter = kindSeg.selectedSegment
         let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let availW = max(680, view.bounds.width)
+        let twoCol = availW >= 640
+        let widthBucket = Int(availW / 24)
+        let permSig = CommandSettingsStore.shared.settings.aiPermissions.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.rawValue)" }.joined(separator: ",")
+        let renderKey = "\(selectedGroup)|\(kindFilter)|\(query)|\(twoCol)|\(widthBucket)|\(isLightThemeActive())|\(L10n.isFrench)|\(permSig)"
+        if !force && renderKey == lastRenderKey && !rows.isEmpty {
+            return
+        }
+        lastRenderKey = renderKey
+        lastTwoColState = twoCol
+        lastLayoutWidth = availW
 
         let filtered = ActionRegistry.all.filter { act in
             if !selectedGroup.isEmpty && act.group != selectedGroup { return false }
@@ -183,10 +229,97 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
             "\(filtered.count) sur \(ActionRegistry.all.count) actions @@ dans \(groupCount) catégories — cliquez pour copier."
         )
 
-        let stack = galleryStack!
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-
+        var newRows: [RowItem] = []
         if filtered.isEmpty {
+            newRows.append(.empty)
+        } else {
+            let byGroup = Dictionary(grouping: filtered, by: { $0.group })
+            for gm in ActionCatalog.groups {
+                guard let items = byGroup[gm.id], !items.isEmpty else { continue }
+                newRows.append(.sectionHeader(meta: gm, count: items.count))
+                if twoCol {
+                    var i = 0
+                    while i < items.count {
+                        let second = (i + 1 < items.count) ? items[i + 1] : nil
+                        newRows.append(.actionPair(first: items[i], second: second))
+                        i += 2
+                    }
+                } else {
+                    for act in items {
+                        newRows.append(.actionPair(first: act, second: nil))
+                    }
+                }
+            }
+        }
+        rows = newRows
+        rowHeights = computeRowHeights(for: newRows, tableWidth: availW, twoCol: twoCol)
+        cellCache.removeAll(keepingCapacity: true)
+        tableView.reloadData()
+    }
+
+    private func measureCardHeight(_ action: ClipDumpAction.Type, cardWidth: CGFloat) -> CGFloat {
+        let innerW = max(140, cardWidth - 28)
+        let descFont = NSFont.systemFont(ofSize: 12)
+        let usageFont = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let descH = (action.description as NSString).boundingRect(
+            with: NSSize(width: innerW, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: descFont]
+        ).height
+        let usageH = (action.usage as NSString).boundingRect(
+            with: NSSize(width: max(120, innerW - 16), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: usageFont]
+        ).height
+        // padding (24) + topRow (22) + spacing (21) + usagePad (12) + footer (22) + safety (8)
+        return ceil(109 + descH + usageH)
+    }
+
+    private func computeRowHeights(for items: [RowItem], tableWidth: CGFloat, twoCol: Bool) -> [CGFloat] {
+        let contentW = max(240, tableWidth - 56)
+        let cardW = twoCol ? max(180, (contentW - 12) / 2.0) : contentW
+        return items.enumerated().map { idx, item in
+            switch item {
+            case .empty:
+                return 100
+            case .sectionHeader:
+                return idx == 0 ? 28 : 36
+            case .actionPair(let a, let b):
+                let h1 = measureCardHeight(a, cardWidth: cardW)
+                let h2 = b.map { measureCardHeight($0, cardWidth: cardW) } ?? 0
+                return max(h1, h2)
+            }
+        }
+    }
+
+    func handleResizeIfNeeded() {
+        let w = view.bounds.width
+        guard w > 100 else { return }
+        let twoCol = w >= 640
+        if twoCol != lastTwoColState || abs(w - lastLayoutWidth) > 24 {
+            reload()
+        }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        return rows.count
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard row >= 0 && row < rowHeights.count else { return 120 }
+        return rowHeights[row]
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard row >= 0 && row < rows.count else { return nil }
+        if let cached = cellCache[row] {
+            return cached
+        }
+        let container = NSTableCellView()
+        let content: NSView
+
+        switch rows[row] {
+        case .empty:
             let empty = NSStackView()
             empty.orientation = .vertical
             empty.alignment = .centerX
@@ -195,66 +328,53 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
             let lbl = NSTextField(labelWithString: L10n.t("No matching @@ actions", "Aucune action @@ correspondante"))
             lbl.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
             empty.addArrangedSubview(lbl)
-            let card = makeGlassCardBox(highlighted: false, innerStack: empty)
-            stack.addArrangedSubview(card)
-            card.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
-            return
-        }
+            content = makeGlassCardBox(highlighted: false, innerStack: empty)
 
-        let availW = max(480, view.bounds.width)
-        let twoCol = availW >= 640
-        lastTwoColState = twoCol
-        let byGroup = Dictionary(grouping: filtered, by: { $0.group })
-
-        for gm in ActionCatalog.groups {
-            guard let items = byGroup[gm.id], !items.isEmpty else { continue }
-            let secHdr = NSStackView()
-            secHdr.orientation = .horizontal
-            secHdr.alignment = .centerY
-            secHdr.spacing = 8
-
+        case .sectionHeader(let gm, let count):
+            let hdr = NSStackView()
+            hdr.orientation = .horizontal
+            hdr.alignment = .centerY
+            hdr.spacing = 8
+            hdr.edgeInsets = NSEdgeInsets(top: row == 0 ? 4 : 12, left: 0, bottom: 2, right: 0)
             if let sym = makeSymbol(gm.symbol, pointSize: 14, weight: .semibold, color: .controlAccentColor) {
-                secHdr.addArrangedSubview(NSImageView(image: sym))
+                hdr.addArrangedSubview(NSImageView(image: sym))
             }
-            let secLbl = NSTextField(labelWithString: "\(gm.displayTitle) (\(items.count))")
+            let secLbl = NSTextField(labelWithString: "\(gm.displayTitle) (\(count))")
             secLbl.font = NSFont.systemFont(ofSize: 14, weight: .bold)
-            secHdr.addArrangedSubview(secLbl)
-            stack.addArrangedSubview(secHdr)
+            hdr.addArrangedSubview(secLbl)
+            let sp = NSView(); sp.setContentHuggingPriority(.init(1), for: .horizontal)
+            hdr.addArrangedSubview(sp)
+            content = hdr
 
-            if twoCol {
-                var i = 0
-                while i < items.count {
-                    let row = NSStackView()
-                    row.orientation = .horizontal
-                    row.alignment = .top
-                    row.distribution = .fillEqually
-                    row.spacing = 12
-                    row.addArrangedSubview(makeActionCard(for: items[i]))
-                    if i + 1 < items.count {
-                        row.addArrangedSubview(makeActionCard(for: items[i + 1]))
-                    } else {
-                        let placeholder = NSView()
-                        row.addArrangedSubview(placeholder)
-                    }
-                    stack.addArrangedSubview(row)
-                    row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
-                    i += 2
+        case .actionPair(let first, let second):
+            if lastTwoColState {
+                let rowStack = NSStackView()
+                rowStack.orientation = .horizontal
+                rowStack.alignment = .top
+                rowStack.distribution = .fillEqually
+                rowStack.spacing = 12
+                rowStack.addArrangedSubview(makeActionCard(for: first))
+                if let sec = second {
+                    rowStack.addArrangedSubview(makeActionCard(for: sec))
+                } else {
+                    rowStack.addArrangedSubview(NSView())
                 }
+                content = rowStack
             } else {
-                for act in items {
-                    let card = makeActionCard(for: act)
-                    stack.addArrangedSubview(card)
-                    card.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
-                }
+                content = makeActionCard(for: first)
             }
         }
-    }
 
-    func handleResizeIfNeeded() {
-        let twoCol = view.bounds.width >= 640
-        if twoCol != lastTwoColState && !view.isHidden {
-            reload()
-        }
+        content.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: container.topAnchor),
+            content.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 28),
+            content.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -28),
+            content.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+        cellCache[row] = container
+        return container
     }
 
     private func badgeStyle(for action: ClipDumpAction.Type) -> (text: String, color: NSColor) {
@@ -276,10 +396,9 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
         let cardStack = NSStackView()
         cardStack.orientation = .vertical
         cardStack.alignment = .leading
-        cardStack.spacing = 8
-        cardStack.edgeInsets = NSEdgeInsets(top: 13, left: 15, bottom: 13, right: 15)
+        cardStack.spacing = 7
+        cardStack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
 
-        // Header: @@kind + permission pill
         let topRow = NSStackView()
         topRow.orientation = .horizontal
         topRow.alignment = .centerY
@@ -323,17 +442,15 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
         }
         topRow.addArrangedSubview(badgeBox)
         cardStack.addArrangedSubview(topRow)
-        topRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor, constant: -30).isActive = true
+        topRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor, constant: -28).isActive = true
 
-        // Description
         let descLbl = NSTextField(wrappingLabelWithString: action.description)
         descLbl.font = NSFont.systemFont(ofSize: 12)
         descLbl.textColor = .secondaryLabelColor
         descLbl.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         cardStack.addArrangedSubview(descLbl)
-        descLbl.widthAnchor.constraint(equalTo: cardStack.widthAnchor, constant: -30).isActive = true
+        descLbl.widthAnchor.constraint(equalTo: cardStack.widthAnchor, constant: -28).isActive = true
 
-        // Usage Pill Box
         let usageBox = NSBox()
         usageBox.boxType = .custom
         usageBox.cornerRadius = 6
@@ -358,9 +475,8 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
             ])
         }
         cardStack.addArrangedSubview(usageBox)
-        usageBox.widthAnchor.constraint(equalTo: cardStack.widthAnchor, constant: -30).isActive = true
+        usageBox.widthAnchor.constraint(equalTo: cardStack.widthAnchor, constant: -28).isActive = true
 
-        // Footer: Aliases + Copy buttons
         let footRow = NSStackView()
         footRow.orientation = .horizontal
         footRow.alignment = .centerY
@@ -398,7 +514,7 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
         footRow.addArrangedSubview(copyDocBtn)
 
         cardStack.addArrangedSubview(footRow)
-        footRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor, constant: -30).isActive = true
+        footRow.widthAnchor.constraint(equalTo: cardStack.widthAnchor, constant: -28).isActive = true
 
         return makeGlassCardBox(highlighted: false, innerStack: cardStack)
     }
@@ -414,10 +530,15 @@ final class ActionsPageController: NSObject, NSSearchFieldDelegate {
     }
 
     @objc private func onFilterChanged() {
-        reload()
+        reload(force: true)
     }
 
     func controlTextDidChange(_ obj: Notification) {
-        reload()
+        searchWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.reload(force: true)
+        }
+        searchWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 }

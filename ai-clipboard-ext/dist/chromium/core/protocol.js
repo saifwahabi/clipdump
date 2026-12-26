@@ -145,9 +145,13 @@
     const hasDumpSource = headLines.some((l) => /^Source:\s*dump-src\s*$/i.test(l.trim()));
 
     if (hasDumpSource) {
+      if (/^#\s+CLIP DUMP REPORT\b/i.test(first)) {
+        if (/\b\d+\s+error\(s\)/i.test(first) || /^##\s+Errors\b/im.test(text)) return "error";
+        return "report";
+      }
       if (/^#\s+CLIPDUMP ACTION ERRORS\b/i.test(first)) return "error";
       if (/^#\s+CONTEXT BUNDLE\b/i.test(first)) return "bundle";
-      if (/^#\s+(READ CONTEXT:|SOURCE DUMP\b|PROJECT FILE TREE:|SEARCH RESULTS:|COMMAND OUTPUT\b|SKILLS TREE:|SKILL:|PLANS? TREE:|PLAN:|CALENDARS?\b|CALENDAR EVENTS\b|CALENDAR SEARCH:|CALENDAR CONFLICTS\b|CALENDAR CLEAR PREVIEW\b|CALENDAR BATCH PREVIEW\b|FREE CALENDAR SLOTS\b|REMINDERS\b|MAIL\b|CONTACTS\b|MESSAGES\b|TIMERS\b|API\b|WEBSOCKET\b)/i.test(first)) {
+      if (/^#\s+(READ CONTEXT:|SOURCE DUMP\b|PROJECT FILE TREE:|SEARCH RESULTS:|COMMAND (?:OUTPUT|STEPS)\b|SKILLS TREE:|SKILL:|PLANS? TREE:|PLAN:|ACTION(?:S)? REFERENCE:|CLIP DUMP ACTIONS CATALOG|CALENDARS?\b|CALENDAR EVENTS\b|CALENDAR SEARCH:|CALENDAR CONFLICTS\b|CALENDAR CLEAR PREVIEW\b|CALENDAR BATCH PREVIEW\b|FREE CALENDAR SLOTS\b|REMINDERS\b|MAIL\b|CONTACTS\b|MESSAGES\b|TIMERS\b|API\b|WEBSOCKET\b)/i.test(first)) {
         return "read";
       }
       if (/^#\s+[A-Z0-9][A-Z0-9 _:-]{2,}/.test(first)) {
@@ -164,7 +168,7 @@
 
   function isClipDumpResult(rawText) {
     const kind = classifyClipboardText(rawText);
-    return kind === "bundle" || kind === "error" || kind === "read" || kind === "dump-other";
+    return kind === "report" || kind === "bundle" || kind === "error" || kind === "read" || kind === "dump-other";
   }
 
   function shouldAutoPaste(rawText, pasteMode) {
@@ -173,10 +177,10 @@
     if (kind === "empty") return { ok: false, kind };
     if (mode === "all-text") return { ok: true, kind };
     if (mode === "bundles-and-errors") {
-      return { ok: kind === "bundle" || kind === "error", kind };
+      return { ok: kind === "report" || kind === "bundle" || kind === "error", kind };
     }
     // "dump-only"
-    return { ok: kind === "bundle" || kind === "error" || kind === "read" || kind === "dump-other", kind };
+    return { ok: kind === "report" || kind === "bundle" || kind === "error" || kind === "read" || kind === "dump-other", kind };
   }
 
   function normalizePrefs(raw) {

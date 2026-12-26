@@ -192,6 +192,16 @@ final class ChartBlockView: NSView {
         }
 
         var labels = (obj["labels"] as? [Any])?.map { "\($0)" } ?? []
+        if parsedItems.isEmpty, let topVals = obj["values"] as? [Any], !topVals.isEmpty {
+            for (idx, rawVal) in topVals.enumerated() {
+                let lbl = idx < labels.count ? labels[idx] : "Item \(idx + 1)"
+                let numVal = asDouble(rawVal) ?? 0
+                let valStr = (rawVal as? String) ?? "\(ChartPalette.formatNumber(numVal))\(unit)"
+                let col = ChartPalette.color(named: nil, fallbackIndex: idx)
+                parsedItems.append(Datum(label: lbl, value: numVal, maxValue: 100.0, valueText: valStr, delta: "", color: col))
+            }
+        }
+
         var seriesList: [Series] = []
         if let sArr = obj["series"] as? [[String: Any]] {
             for (idx, sObj) in sArr.enumerated() {

@@ -1,5 +1,5 @@
 (() => {
-  if (globalThis.__aiClipPasteVersion === 4) return;
+  if (globalThis.__aiClipPasteVersion === 5) return;
   if (typeof globalThis.__aiClipPasteCleanup === "function") {
     try {
       globalThis.__aiClipPasteCleanup();
@@ -7,7 +7,7 @@
       // ignore cleanup errors from invalidated context
     }
   }
-  globalThis.__aiClipPasteVersion = 4;
+  globalThis.__aiClipPasteVersion = 5;
   let disposed = false;
 
   const api = globalThis.browser ?? globalThis.chrome;
@@ -221,7 +221,15 @@
           : insertIntoTextarea(promptEl, res.text, useReplace);
         if (ok) {
           lastAutoPastedHash = h;
-          await saveStatus("ok", `Auto-pasted ${res.kind || "dump"} (${useReplace ? "replace" : "append"})`);
+          const kindLabel = {
+            report: "Clip Dump report",
+            error: "error report",
+            bundle: "context bundle",
+            read: "file/read output",
+            "dump-other": "Clip Dump output",
+            plain: "clipboard text"
+          }[res.kind] || "output";
+          await saveStatus("ok", `Auto-pasted ${kindLabel} (${useReplace ? "replace" : "append"})`);
         }
       }
     } catch {
@@ -232,8 +240,8 @@
   }
 
   function startWatcher() {
-    if (pollTimer || !isExtensionAlive()) return;
-    pollTimer = setInterval(checkClipboardForAutoPaste, 1200);
+    // Zero-noise: no 1.2s background polling loop!
+    // Auto-paste runs strictly on tab focus / visibilitychange (when user switches back from Clip Dump) or manual ⌥⇧V.
   }
 
   function stopWatcher() {
@@ -243,11 +251,7 @@
 
   function applyPrefs(nextRaw) {
     prefs = normalizePrefs(nextRaw);
-    if (prefs.autoPasteEnabled && isExtensionAlive()) {
-      startWatcher();
-    } else {
-      stopWatcher();
-    }
+    stopWatcher();
   }
 
   const onWindowFocus = () => {

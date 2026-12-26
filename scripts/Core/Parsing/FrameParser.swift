@@ -1,14 +1,29 @@
 import Foundation
 
 func parseTag(_ text: String) -> (String, String) {
-    let regex = try! NSRegularExpression(pattern: #"(?:^|\s+)(?:#([A-Za-z0-9_.-]+)|\[([^\]]+)\])\s*$"#)
-    let nsText = text as NSString
-    guard let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: nsText.length)) else {
-        return (text.trimmingCharacters(in: CharacterSet.whitespaces), "")
+    // Extract one or more trailing #flag or [#flag] / [tag] tokens cleanly
+    let regex = try! NSRegularExpression(pattern: #"(?:^|\s+)(?:#([A-Za-z0-9_=.,-]+)|\[([^\]]+)\])\s*$"#)
+    var remaining = text
+    var tags: [String] = []
+    while true {
+        let nsText = remaining as NSString
+        guard let m = regex.firstMatch(in: remaining, range: NSRange(location: 0, length: nsText.length)) else {
+            break
+        }
+        let rawTag = m.range(at: 1).location != NSNotFound
+            ? nsText.substring(with: m.range(at: 1))
+            : nsText.substring(with: m.range(at: 2))
+        let trimmedTag = rawTag.trimmingCharacters(in: .whitespaces)
+        if !trimmedTag.isEmpty {
+            tags.insert(trimmedTag, at: 0)
+        }
+        remaining = nsText.substring(to: m.range.location).trimmingCharacters(in: CharacterSet.whitespaces)
+        // Only keep looping for multiple flags when the previous token was a '#' flag (avoid eating normal trailing [brackets])
+        if m.range(at: 1).location == NSNotFound && !trimmedTag.hasPrefix("#") {
+            break
+        }
     }
-    let tag = m.range(at: 1).location != NSNotFound ? nsText.substring(with: m.range(at: 1)) : nsText.substring(with: m.range(at: 2))
-    let cleaned = nsText.substring(to: m.range.location).trimmingCharacters(in: CharacterSet.whitespaces)
-    return (cleaned, tag)
+    return (remaining.trimmingCharacters(in: CharacterSet.whitespaces), tags.joined(separator: " "))
 }
 
 func canonicalActionKind(_ rawKind: String) -> String {
@@ -57,16 +72,16 @@ func parseRest(kind: String, rawRest: String) -> (target: String, anchorMode: St
                 return (left, mode, right, tag, cleanedNoTag)
             }
         }
-        let afterRegex = try! NSRegularExpression(pattern: #"^(\S+)\s+(?:after|apres|après)\s+(.+)$"#, options: .caseInsensitive)
+        let afterRegex = try! NSRegularExpression(pattern: #"^(.+?)\s+(?:after|apres|après)\s+(.+)$"#, options: .caseInsensitive)
         let nsCleaned = cleaned as NSString
         if let m = afterRegex.firstMatch(in: cleaned, range: NSRange(location: 0, length: nsCleaned.length)) {
-            let left = nsCleaned.substring(with: m.range(at: 1)).replacingOccurrences(of: "./", with: "")
+            let left = nsCleaned.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "./", with: "")
             let right = nsCleaned.substring(with: m.range(at: 2))
             return (left, "after", right, tag, cleanedNoTag)
         }
-        let beforeRegex = try! NSRegularExpression(pattern: #"^(\S+)\s+(?:before|avant)\s+(.+)$"#, options: .caseInsensitive)
+        let beforeRegex = try! NSRegularExpression(pattern: #"^(.+?)\s+(?:before|avant)\s+(.+)$"#, options: .caseInsensitive)
         if let m = beforeRegex.firstMatch(in: cleaned, range: NSRange(location: 0, length: nsCleaned.length)) {
-            let left = nsCleaned.substring(with: m.range(at: 1)).replacingOccurrences(of: "./", with: "")
+            let left = nsCleaned.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "./", with: "")
             let right = nsCleaned.substring(with: m.range(at: 2))
             return (left, "before", right, tag, cleanedNoTag)
         }
@@ -123,9 +138,12 @@ func extractFrames(root: URL, text: String, stamp: String, dryRun: Bool, source:
             endLine -= 1
         }
 
+        let preserveRules = ["full", "docs", "plan", "skill-create"].contains(h.kind)
         var chunk = Array(lines[startLine..<endLine])
         while !chunk.isEmpty && chunk[0].trimmingCharacters(in: CharacterSet.whitespaces).isEmpty { chunk.removeFirst() }
-        while !chunk.isEmpty && ruleRegex.firstMatch(in: chunk.last!, range: NSRange(location: 0, length: (chunk.last! as NSString).length)) != nil { chunk.removeLast() }
+        if !preserveRules {
+            while !chunk.isEmpty && ruleRegex.firstMatch(in: chunk.last!, range: NSRange(location: 0, length: (chunk.last! as NSString).length)) != nil { chunk.removeLast() }
+        }
         while !chunk.isEmpty && chunk.last!.trimmingCharacters(in: CharacterSet.whitespaces).isEmpty { chunk.removeLast() }
 
         frames.append(FrameContext(

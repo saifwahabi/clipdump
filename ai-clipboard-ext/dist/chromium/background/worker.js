@@ -311,17 +311,8 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const prefs = await loadPrefs();
       if (!prefs.autoPasteEnabled) return { ok: false, reason: "disabled" };
 
-      if (prefs.pasteTarget === "focused-tab") {
-        let winFocused = msg.hasFocus === true;
-        if (!winFocused && api.windows?.get && sender.tab.windowId) {
-          try {
-            const win = await api.windows.get(sender.tab.windowId);
-            winFocused = Boolean(win?.focused);
-          } catch {
-            winFocused = false;
-          }
-        }
-        if (!winFocused) return { ok: false, reason: "unfocused-tab" };
+      if (prefs.pasteTarget === "focused-tab" && msg.hasFocus !== true) {
+        return { ok: false, reason: "unfocused-tab" };
       }
 
       const clip = await readClipboardFromBackground();

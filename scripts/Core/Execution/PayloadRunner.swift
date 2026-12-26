@@ -49,25 +49,14 @@ func runPayload(
     let projectName = root.lastPathComponent.isEmpty ? root.path : root.lastPathComponent
     let rawSnippet = String(clean.prefix(32_000))
 
-    // Suppress yellow ignored flash when router's own clipboard output arrives
-    if source == "dump-src" ||
-       clean.hasPrefix("# SOURCE DUMP") ||
-       clean.hasPrefix("# READ CONTEXT") ||
-       clean.hasPrefix("# PROJECT FILE TREE") ||
-       clean.hasPrefix("# SEARCH RESULTS") ||
-       clean.hasPrefix("# COMMAND OUTPUT") ||
-       clean.hasPrefix("# CONTEXT BUNDLE") ||
-       clean.hasPrefix("# SKILLS") ||
-       clean.hasPrefix("# SKILL") ||
-       clean.hasPrefix("# PLAN") ||
-       clean.hasPrefix("# CALENDAR") ||
-       clean.hasPrefix("# REMINDERS") ||
-       clean.hasPrefix("# MAIL") ||
-       clean.hasPrefix("# TIMERS") ||
-       clean.hasPrefix("# CONTACTS") ||
-       clean.hasPrefix("# MESSAGES") ||
-       clean.hasPrefix("# API ") ||
-       clean.hasPrefix("# WEBSOCKET") {
+    // Suppress yellow ignored flash strictly when Clip Dump's own output re-enters the clipboard
+    let headerWindow = String(clean.prefix(400))
+    let isOwnDump = source == "dump-src"
+        || clean.hasPrefix("# CLIP DUMP REPORT")
+        || clean.hasPrefix("# CONTEXT BUNDLE")
+        || clean.hasPrefix("# CLIPDUMP ACTION ERRORS")
+        || (clean.hasPrefix("# ") && headerWindow.contains("\nSource: dump-src"))
+    if isOwnDump {
         onState?(.copied)
         completion?(false)
         return false
@@ -127,7 +116,6 @@ func runPayload(
         var errCount = 0
         var isClipboardInflow = false
         var eventActions: [RouterEventAction] = []
-        var capturedOutputs: [String] = []
         var clipboardOutputs: [String] = []
         var clipboardImages: [URL] = []
         let standalone = (frames.count == 1)
@@ -154,9 +142,6 @@ func runPayload(
             if !outcome.clipboardImageURLs.isEmpty {
                 clipboardImages.append(contentsOf: outcome.clipboardImageURLs)
             }
-            if !outcome.outputLog.isEmpty {
-                capturedOutputs.append(outcome.outputLog)
-            }
             eventActions.append(RouterEventAction(
                 badge: outcome.badge,
                 kind: frame.kind,
@@ -174,19 +159,50 @@ func runPayload(
             }
         }
 
-        if !clipboardOutputs.isEmpty || !clipboardImages.isEmpty {
+        let localFmt = DateFormatter()
+        localFmt.dateFormat = "yyyy-MM-dd HH:mm ZZZZ"
+        let localStamp = localFmt.string(from: Date())
+        let failedActions = eventActions.filter { !$0.ok }
+
+        func buildUnifiedReport() -> String {
+            let statusPart = errCount == 0 ? "\(okCount) ok" : "\(okCount) ok, \(errCount) error(s)"
+            var sections: [String] = [
+                "# CLIP DUMP REPORT · \(projectName) · \(statusPart)",
+                "Source: dump-src",
+                "Local: \(localStamp) · Workspace: \(projectName)"
+            ]
+
+            let actionLines = eventActions.map { act -> String in
+                let icon = act.ok ? "✓" : "✖"
+                let t = act.target.isEmpty ? "" : " `\(act.target)`"
+                let d = act.detail.isEmpty ? "" : " — \(act.detail.replacingOccurrences(of: "\n", with: " "))"
+                return "- \(icon) `@@\(act.kind)`\(t)\(d)"
+            }.joined(separator: "\n")
+            if !actionLines.isEmpty {
+                sections.append("## Actions\n\(actionLines)")
+            }
+
+            if !clipboardOutputs.isEmpty {
+                sections.append("## Results (\(clipboardOutputs.count))\n\n\(clipboardOutputs.joined(separator: "\n\n---\n\n"))")
+            }
+
+            if !failedActions.isEmpty {
+                let errBlocks = failedActions.enumerated().map { idx, fa in
+                    "### \(idx + 1). `@@\(fa.kind)` `\(fa.target)`\n\(fa.detail)"
+                }.joined(separator: "\n\n")
+                sections.append("## Errors (\(failedActions.count))\n\n\(errBlocks)")
+            }
+            return sections.joined(separator: "\n\n")
+        }
+
+        if errCount == 0 && (!clipboardOutputs.isEmpty || !clipboardImages.isEmpty) {
             let finalClipboardText: String?
             if clipboardOutputs.isEmpty {
                 finalClipboardText = nil
             } else if clipboardOutputs.count == 1 {
                 finalClipboardText = clipboardOutputs[0]
             } else {
-                finalClipboardText = """
-                # CONTEXT BUNDLE (\(clipboardOutputs.count) items)
-                Source: dump-src
-
-                \(clipboardOutputs.joined(separator: "\n\n---\n\n"))
-                """
+                finalClipboardText = buildUnifiedReport()
             }
             let writePB = {
                 writeDumpToPasteboard(text: finalClipboardText, imageURLs: clipboardImages)
@@ -199,8 +215,8 @@ func runPayload(
         let settings = WorkspaceStore.shared.effectiveSettings(for: root)
         let isMutatingBatch = eventActions.contains { ["NEW", "UPDATE", "MOVE", "DELETE"].contains($0.badge) }
 
-        // Atomic Turn-Level Git Checkpoint: Single clean commit per AI response
-        if okCount > 0 && errCount == 0 && !dryRun && !isClipboardInflow && isMutatingBatch {
+        // Atomic Turn-Level Git Checkpoint: run even when edits are mixed with reads or #copy commands
+        if okCount > 0 && errCount == 0 && !dryRun && isMutatingBatch {
             if settings.gitCheckpointMode == .turn && FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) {
                 let mutatedTargets = eventActions
                     .filter { ["NEW", "UPDATE", "MOVE", "DELETE"].contains($0.badge) && $0.ok }
@@ -244,28 +260,14 @@ func runPayload(
             eventStatus = "error"
             onState?(.error)
 
-            // Auto Error Bundle: Gather all action failures & closest block diagnostics into clipboard
-            let failedActions = eventActions.filter { !$0.ok }
+            // Preserve ALL successful read/command results alongside clear action status & error diagnostics
             if !failedActions.isEmpty {
-                var errChunks: [String] = [
-                    "# CLIPDUMP ACTION ERRORS (\(failedActions.count) failure(s) in \(projectName))",
-                    "Source: dump-src",
-                    "> The following action(s) could not be applied to the codebase. Review the closest matching file blocks below to supply an exact replacement."
-                ]
-                for (errIdx, fa) in failedActions.enumerated() {
-                    errChunks.append("""
-                    ======================================================================
-                    ERROR #\(errIdx + 1): @@\(fa.kind) `\(fa.target)`
-                    ======================================================================
-                    \(fa.detail)
-                    """)
-                }
-                let errorPayload = errChunks.joined(separator: "\n\n")
+                let reportPayload = buildUnifiedReport()
                 let writePB = {
-                    writeDumpToPasteboard(text: errorPayload, imageURLs: [])
+                    writeDumpToPasteboard(text: reportPayload, imageURLs: clipboardImages)
                 }
                 if Thread.isMainThread { writePB() } else { DispatchQueue.main.sync { writePB() } }
-                logActionErr(index: 0, digest: "errs", msg: "Action failure diagnostics copied to clipboard for AI pasting.")
+                logActionErr(index: 0, digest: "errs", msg: "Unified Clip Dump Report (results + error diagnostics) copied to clipboard.")
             }
         }
 
@@ -277,8 +279,6 @@ func runPayload(
         } else {
             summary = "\(eventActions.count) actions (\(okCount) ok, \(errCount) err) · \(firstBadge) \(firstTarget)"
         }
-
-        _ = capturedOutputs
         EventHistoryStore.shared.append(RouterEvent(
             id: UUID().uuidString,
             timestamp: Date(),

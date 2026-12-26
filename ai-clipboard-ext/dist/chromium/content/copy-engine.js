@@ -1,5 +1,5 @@
 (() => {
-  if (globalThis.__aiClipEngineVersion === 6) return;
+  if (globalThis.__aiClipEngineVersion === 12) return;
   if (typeof globalThis.__aiClipCleanup === "function") {
     try {
       globalThis.__aiClipCleanup();
@@ -7,7 +7,7 @@
       // ignore cleanup errors from invalidated context
     }
   }
-  globalThis.__aiClipEngineVersion = 6;
+  globalThis.__aiClipEngineVersion = 12;
   let disposed = false;
 
   const api = globalThis.browser ?? globalThis.chrome;
@@ -27,7 +27,7 @@
     normalizePrefs
   } = globalThis.AIClipProtocol;
   const { selectionToMarkdown } = globalThis.AIClipMarkdown;
-  const { getActiveAdapter, findTurnContaining, extractTurnMarkdown } = globalThis.AIClipAdapters;
+  const { getActiveAdapter, findTurnContaining, extractTurnMarkdown, extractTurnWithMeta } = globalThis.AIClipAdapters;
   const { createAutoCopyDetector } = globalThis.AIClipDetector;
 
   let prefs = normalizePrefs(DEFAULTS);
@@ -80,28 +80,39 @@
     lastFocusedTarget = e.target;
   };
   const onScroll = () => {
-    // Clear stale hover target on scroll so manual copy won't grab an old turn
     lastPointerTarget = null;
   };
 
-  document.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
-  document.addEventListener("focusin", onFocusIn, { passive: true, capture: true });
-  window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+  let hoverListenersAttached = false;
+  function syncHoverListeners() {
+    const want = prefs.copyTarget === "hover" && isExtensionAlive();
+    if (want && !hoverListenersAttached) {
+      document.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
+      document.addEventListener("focusin", onFocusIn, { passive: true, capture: true });
+      window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+      hoverListenersAttached = true;
+    } else if (!want && hoverListenersAttached) {
+      document.removeEventListener("pointermove", onPointerMove, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+      window.removeEventListener("scroll", onScroll, true);
+      lastPointerTarget = null;
+      lastFocusedTarget = null;
+      hoverListenersAttached = false;
+    }
+  }
 
   function resolveTargetMarkdown() {
     const adapter = getActiveAdapter();
     const targetMode = prefs.copyTarget || DEFAULTS.copyTarget;
 
-    // 1. Exact user highlight / selection (unless explicitly last-only)
     if (targetMode !== "last-only") {
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed && selection.toString().trim()) {
         const selectedMd = selectionToMarkdown(selection);
-        if (selectedMd) return { text: selectedMd, source: "selection", site: adapter.name };
+        if (selectedMd) return { text: selectedMd, warnings: [], turn: null, source: "selection", site: adapter.name };
       }
     }
 
-    // 2. Hovered or focused assistant reply (only in "hover" mode)
     if (targetMode === "hover") {
       const hoveredTurn =
         findTurnContaining(lastPointerTarget, adapter) ||
@@ -109,20 +120,19 @@
         findTurnContaining(document.activeElement, adapter);
 
       if (hoveredTurn) {
-        const md = extractTurnMarkdown(hoveredTurn, adapter);
-        if (md) return { text: md, source: "hovered-turn", site: adapter.name };
+        const res = extractTurnWithMeta ? extractTurnWithMeta(hoveredTurn, adapter) : { text: extractTurnMarkdown(hoveredTurn, adapter), warnings: [] };
+        if (res.text) return { text: res.text, warnings: res.warnings || [], turn: hoveredTurn, source: "hovered-turn", site: adapter.name };
       }
     }
 
-    // 3. Latest assistant reply
     const turns = adapter.getTurns();
     if (turns.length > 0) {
       const lastTurn = turns[turns.length - 1];
-      const md = extractTurnMarkdown(lastTurn, adapter);
-      if (md) return { text: md, source: "last-reply", site: adapter.name };
+      const res = extractTurnWithMeta ? extractTurnWithMeta(lastTurn, adapter) : { text: extractTurnMarkdown(lastTurn, adapter), warnings: [] };
+      if (res.text) return { text: res.text, warnings: res.warnings || [], turn: lastTurn, source: "last-reply", site: adapter.name };
     }
 
-    return { text: "", source: "none", site: adapter.name };
+    return { text: "", warnings: [], turn: null, source: "none", site: adapter.name };
   }
 
   async function saveStatus(patch) {
@@ -200,6 +210,7 @@
 
   function applyPrefs(nextRaw) {
     prefs = normalizePrefs(nextRaw);
+    syncHoverListeners();
     detector.setEnabled(prefs.autoCopyEnabled);
   }
 
@@ -228,8 +239,17 @@
         await saveStatus({ kind: "", text: "Skipped auto-copy (no @@ frames)" });
         return;
       }
+
+      const adapter = getActiveAdapter();
+      const turns = adapter.getTurns();
+      const lastTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+      const checkMeta = lastTurn && extractTurnWithMeta ? extractTurnWithMeta(lastTurn, adapter) : { warnings: [] };
+
       const formatted = formatOutput(rawMd, siteName, mode);
       await writeClipboard(formatted, "auto-finish", siteName);
+      if (checkMeta.warnings && checkMeta.warnings.length > 0) {
+        await saveStatus({ kind: "err", text: `Copied ⚠ ${checkMeta.warnings.join(", ")}` });
+      }
     }
   });
 
@@ -237,9 +257,7 @@
     disposed = true;
     prefs = { ...prefs, autoCopyEnabled: false };
     detector.setEnabled(false);
-    document.removeEventListener("pointermove", onPointerMove, true);
-    document.removeEventListener("focusin", onFocusIn, true);
-    window.removeEventListener("scroll", onScroll, true);
+    syncHoverListeners();
   };
 
   api.storage.local.get(DEFAULTS).then((res) => {
@@ -276,6 +294,7 @@
 
     if (msg?.type === "TRIGGER_MANUAL_COPY") {
       const adapter = getActiveAdapter();
+      const mode = msg.modeOverride || prefs.copyFormat;
       const target = resolveTargetMarkdown();
       if (!target.text) {
         saveStatus({ kind: "err", text: "No AI reply found to copy" });
@@ -283,9 +302,14 @@
         return false;
       }
       detector.markCopied(target.text);
-      const formatted = formatOutput(target.text, target.site || adapter.name, msg.modeOverride);
+      const formatted = formatOutput(target.text, target.site || adapter.name, mode);
       writeClipboard(formatted, target.source, target.site || adapter.name)
-        .then((res) => sendResponse({ ok: res.ok, reason: res.reason, source: target.source, length: formatted.length }))
+        .then((res) => {
+          if (res.ok && target.warnings && target.warnings.length > 0) {
+            saveStatus({ kind: "err", text: `Copied ⚠ ${target.warnings.join(", ")}` });
+          }
+          sendResponse({ ok: res.ok, reason: res.reason, source: target.source, length: formatted.length, warnings: target.warnings || [] });
+        })
         .catch((err) => sendResponse({ ok: false, reason: err?.message || "copy-error" }));
       return true;
     }

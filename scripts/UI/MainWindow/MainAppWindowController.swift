@@ -26,10 +26,11 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         case activity = 2
         case git = 3
         case skills = 4
-        case sources = 5
-        case permissions = 6
-        case settings = 7
-        case about = 8
+        case actions = 5
+        case sources = 6
+        case permissions = 7
+        case settings = 8
+        case about = 9
     }
 
     weak var controller: MenuBarController?
@@ -67,8 +68,15 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     var expandedActionKeys = Set<String>()
     var rawExpandedEventIds = Set<String>()
     var filteredEvents: [RouterEvent] = []
-    var activityVisibleLimit = 25
-    var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .sources, .permissions, .settings, .about]
+    var activityVisibleLimit = 12
+    var lastActivityRenderKey: String = ""
+    var lastPermissionsRenderKey: String = ""
+    var securitySegmentIndex: Int = 0
+    var dirtyTabs: Set<NavTab> = [.dashboard, .projects, .activity, .git, .skills, .actions, .permissions, .settings, .about]
+    private var pendingTabRefreshWork: DispatchWorkItem?
+    private var prewarmWork: DispatchWorkItem?
+    private var activitySearchWork: DispatchWorkItem?
+    private let prewarmPriority: [NavTab] = [.dashboard, .actions, .activity, .skills, .permissions, .projects, .settings, .about]
 
     static let clockTimeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -79,6 +87,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     var dashboardPageController: DashboardPageController!
     var gitPageController: GitGraphPageController!
     var skillsPageController: SkillsPageController!
+    var actionsPageController: ActionsPageController!
 
     var sourcesScroll: NSScrollView!
     var sourcesStack: NSStackView!
@@ -123,6 +132,9 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     deinit {
+        pendingTabRefreshWork?.cancel()
+        prewarmWork?.cancel()
+        activitySearchWork?.cancel()
         if let m = localMouseMonitor {
             NSEvent.removeMonitor(m)
         }
@@ -225,7 +237,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             (.activity, L10n.t("Activity", "Activité"), "clock.fill"),
             (.git, "Git", "arrow.triangle.branch"),
             (.skills, L10n.t("Skills", "Compétences"), "sparkles"),
-            (.sources, L10n.t("Trusted Apps", "Apps autorisées"), "app.badge.checkmark")
+            (.actions, L10n.t("Actions", "Actions"), "square.grid.3x3.topleft.filled")
         ]
         for (tab, title, symbol) in topNavSpecs {
             let btn = SidebarNavButton(title: title, symbol: symbol)
@@ -248,9 +260,8 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         bottomNavCol.spacing = 4
 
         let bottomNavSpecs: [(NavTab, String, String)] = [
-            (.permissions, L10n.t("Permissions", "Permissions"), "lock.shield.fill"),
-            (.settings, L10n.t("Settings", "Réglages"), "gearshape.fill"),
-            (.about, L10n.t("About", "À propos"), "info.circle.fill")
+            (.permissions, L10n.t("Security", "Sécurité"), "lock.shield.fill"),
+            (.settings, L10n.t("Settings", "Réglages"), "gearshape.fill")
         ]
         for (tab, title, symbol) in bottomNavSpecs {
             let btn = SidebarNavButton(title: title, symbol: symbol)
@@ -310,6 +321,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         setupActivityView()
         setupGitView()
         setupSkillsView()
+        setupActionsView()
         setupSourcesView()
         setupPermissionsView()
         setupSettingsView()
@@ -548,6 +560,11 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         embedInContentHost(skillsPageController.view)
     }
 
+    func setupActionsView() {
+        actionsPageController = ActionsPageController(menuController: controller)
+        embedInContentHost(actionsPageController.view)
+    }
+
     func setupSourcesView() {
         let pane = makeScrollableStackPane()
         sourcesScroll = pane.scroll
@@ -569,7 +586,15 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         embedInContentHost(settingsScroll)
     }
 
-    func switchTab(_ tab: NavTab) {
+    func switchTab(_ rawTab: NavTab) {
+        let tab: NavTab
+        if rawTab == .sources {
+            securitySegmentIndex = 1
+            dirtyTabs.insert(.permissions)
+            tab = .permissions
+        } else {
+            tab = rawTab
+        }
         activeTab = tab
         for (t, btn) in navButtons {
             btn.isSelected = (t == tab)
@@ -579,12 +604,27 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         activityRootView.isHidden = (tab != .activity)
         gitPageController.view.isHidden = (tab != .git)
         skillsPageController.view.isHidden = (tab != .skills)
-        sourcesScroll.isHidden = (tab != .sources)
+        actionsPageController.view.isHidden = (tab != .actions)
+        sourcesScroll.isHidden = true
         permissionsScroll.isHidden = (tab != .permissions)
         settingsScroll.isHidden = (tab != .settings)
         aboutPageController.view.isHidden = (tab != .about)
+
+        pendingTabRefreshWork?.cancel()
+        prewarmWork?.cancel()
         if dirtyTabs.contains(tab) {
-            refreshCurrentTab()
+            let targetTab = tab
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self, self.activeTab == targetTab, self.dirtyTabs.contains(targetTab) else { return }
+                self.refreshCurrentTab()
+                if !self.dirtyTabs.isEmpty {
+                    self.schedulePrewarm(delay: 0.35)
+                }
+            }
+            pendingTabRefreshWork = work
+            DispatchQueue.main.async(execute: work)
+        } else if !dirtyTabs.isEmpty {
+            schedulePrewarm(delay: 0.35)
         }
     }
 
@@ -623,25 +663,33 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
                 reloadProjectsView()
             }
         }
-    }
-
-    func invalidateTabs(_ tabs: Set<NavTab>) {
-        dirtyTabs.formUnion(tabs)
-        syncSidebarHeader()
-        if window.isVisible && tabs.contains(activeTab) {
-            refreshCurrentTab()
+        if activeTab == .actions {
+            actionsPageController?.handleResizeIfNeeded()
         }
     }
 
-    func refreshAll() {
-        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .sources, .permissions, .settings, .about])
+    private func schedulePrewarm(delay: TimeInterval = 0.06) {
+        prewarmWork?.cancel()
+        guard !dirtyTabs.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.prewarmNextDirtyTab()
+        }
+        prewarmWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    func refreshCurrentTab() {
-        syncSidebarHeader()
-        reloadLocalizedChrome()
-        dirtyTabs.remove(activeTab)
-        switch activeTab {
+    private func prewarmNextDirtyTab() {
+        guard let next = prewarmPriority.first(where: { dirtyTabs.contains($0) }) else { return }
+        refreshTab(next)
+        if !dirtyTabs.isEmpty {
+            let gap = (window?.isVisible == true) ? 0.10 : 0.03
+            schedulePrewarm(delay: gap)
+        }
+    }
+
+    private func refreshTab(_ tab: NavTab) {
+        dirtyTabs.remove(tab)
+        switch tab {
         case .dashboard:   dashboardPageController?.reload()
         case .projects:    reloadProjectsView()
         case .activity:
@@ -649,11 +697,37 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             applyActivityFilter()
         case .git:         gitPageController?.reload()
         case .skills:      skillsPageController?.reload()
-        case .sources:     reloadSourcesView()
+        case .actions:     actionsPageController?.reload()
+        case .sources:     reloadPermissionsView()
         case .permissions: reloadPermissionsView()
         case .settings:    reloadSettingsView()
         case .about:       aboutPageController?.reload()
         }
+    }
+
+    func invalidateTabs(_ tabs: Set<NavTab>) {
+        var normalized = tabs
+        if normalized.contains(.sources) {
+            normalized.insert(.permissions)
+        }
+        dirtyTabs.formUnion(normalized)
+        syncSidebarHeader()
+        if window.isVisible && normalized.contains(activeTab) {
+            refreshCurrentTab()
+        }
+        if !dirtyTabs.isEmpty {
+            schedulePrewarm(delay: (window?.isVisible == true) ? 0.14 : 0.04)
+        }
+    }
+
+    func refreshAll() {
+        reloadLocalizedChrome()
+        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .actions, .permissions, .settings, .about])
+    }
+
+    func refreshCurrentTab() {
+        syncSidebarHeader()
+        refreshTab(activeTab)
     }
 
     func reloadLocalizedChrome() {
@@ -661,8 +735,8 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         navButtons[.projects]?.setTitle(L10n.t("Projects", "Projets"))
         navButtons[.activity]?.setTitle(L10n.t("Activity", "Activité"))
         navButtons[.skills]?.setTitle(L10n.t("Skills", "Compétences"))
-        navButtons[.sources]?.setTitle(L10n.t("Trusted Apps", "Apps autorisées"))
-        navButtons[.permissions]?.setTitle(L10n.t("Permissions", "Permissions"))
+        navButtons[.actions]?.setTitle(L10n.t("Actions", "Actions"))
+        navButtons[.permissions]?.setTitle(L10n.t("Security", "Sécurité"))
         navButtons[.settings]?.setTitle(L10n.t("Settings", "Réglages"))
         activityTitleLabel?.stringValue = L10n.t("Recent Activity", "Activité récente")
         activitySubLabel?.stringValue = L10n.t(
@@ -717,6 +791,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         navButtons[.projects]?.setBadge(wsCount > 0 ? "\(wsCount)" : nil)
         let activeSkillCount = SkillStore.shared.activeSkills.count
         navButtons[.skills]?.setBadge(activeSkillCount > 0 ? "\(activeSkillCount)" : nil)
+        navButtons[.actions]?.setBadge("\(ActionRegistry.all.count)")
     }
 
     // MARK: Actions & Notifications
@@ -743,9 +818,11 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     @objc func onSettingsChanged() {
+        clearSymbolCache()
         applyAppTheme()
         applyContentHostBackground()
-        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .sources, .settings])
+        reloadLocalizedChrome()
+        invalidateTabs([.dashboard, .projects, .activity, .git, .skills, .actions, .permissions, .settings])
         controller?.rebuildMenu()
         controller?.setupMainMenu()
     }
@@ -866,7 +943,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     @objc func onSettingsTimeoutPopup(_ sender: NSPopUpButton) {
-        let timeouts: [Double] = [15, 30, 60, 120]
+        let timeouts: [Double] = [15, 30, 60, 120, 300]
         let idx = sender.indexOfSelectedItem
         guard idx >= 0 && idx < timeouts.count, let tid = settingsTargetWorkspaceId else { return }
         WorkspaceStore.shared.updateSettings(for: tid) { $0.commandTimeoutSeconds = timeouts[idx] }
@@ -874,7 +951,12 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
 
     func controlTextDidChange(_ obj: Notification) {
         if activeTab == .activity {
-            applyActivityFilter()
+            activitySearchWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.applyActivityFilter()
+            }
+            activitySearchWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
         }
     }
 

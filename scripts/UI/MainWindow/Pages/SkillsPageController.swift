@@ -19,6 +19,9 @@ final class SkillsPageController: NSObject, NSSearchFieldDelegate {
     private var folderToggleRow: NSStackView!
     private var skillsScroll: NSScrollView!
     private var skillsStack: NSStackView!
+    private var lastRenderKey: String = ""
+    private var lastPopupSig: String = ""
+    private var searchWork: DispatchWorkItem?
 
     init(menuController: MenuBarController?) {
         self.menuController = menuController
@@ -141,44 +144,57 @@ final class SkillsPageController: NSObject, NSSearchFieldDelegate {
     }
 
     func reload() {
-        titleLbl.stringValue = L10n.t("Skills & Prompts", "Compétences & Prompts")
-        subLbl.stringValue = L10n.t(
-            "Organize prompts in folders, toggle active ones, and copy the Manager Prompt.",
-            "Organisez vos prompts par dossiers, activez ceux utiles et copiez le Gestionnaire."
-        )
-        managerBtn.title = L10n.t("Manager Prompt", "Copier Gestionnaire")
-        shareSkillsBtn.title = L10n.t("Share (⌘⇧S)", "Partager (⌘⇧S)")
-        newFolderBtn.title = L10n.t("Folder", "Dossier")
-        newSkillBtn.title = L10n.t("New Skill", "Nouvelle")
-        searchField.placeholderString = L10n.t("Search skills…", "Rechercher…")
+        let foldersSig = "\(L10n.isFrench)|\(SkillStore.shared.folders.joined(separator: ","))"
+        if foldersSig != lastPopupSig {
+            lastPopupSig = foldersSig
+            titleLbl.stringValue = L10n.t("Skills & Prompts", "Compétences & Prompts")
+            subLbl.stringValue = L10n.t(
+                "Organize prompts in folders, toggle active ones, and copy the Manager Prompt.",
+                "Organisez vos prompts par dossiers, activez ceux utiles et copiez le Gestionnaire."
+            )
+            managerBtn.title = L10n.t("Manager Prompt", "Copier Gestionnaire")
+            shareSkillsBtn.title = L10n.t("Share (⌘⇧S)", "Partager (⌘⇧S)")
+            newFolderBtn.title = L10n.t("Folder", "Dossier")
+            newSkillBtn.title = L10n.t("New Skill", "Nouvelle")
+            searchField.placeholderString = L10n.t("Search skills…", "Rechercher…")
 
-        let prevRep = (folderPopup.selectedItem?.representedObject as? String) ?? "__all__"
-        folderPopup.removeAllItems()
+            let prevRep = (folderPopup.selectedItem?.representedObject as? String) ?? "__all__"
+            folderPopup.removeAllItems()
 
-        let allItem = NSMenuItem(title: L10n.t("All Folders", "Tous les dossiers"), action: nil, keyEquivalent: "")
-        allItem.representedObject = "__all__"
-        folderPopup.menu?.addItem(allItem)
+            let allItem = NSMenuItem(title: L10n.t("All Folders", "Tous les dossiers"), action: nil, keyEquivalent: "")
+            allItem.representedObject = "__all__"
+            folderPopup.menu?.addItem(allItem)
 
-        let actItem = NSMenuItem(title: L10n.t("Active Only", "Actives uniquement"), action: nil, keyEquivalent: "")
-        actItem.representedObject = "__active__"
-        folderPopup.menu?.addItem(actItem)
+            let actItem = NSMenuItem(title: L10n.t("Active Only", "Actives uniquement"), action: nil, keyEquivalent: "")
+            actItem.representedObject = "__active__"
+            folderPopup.menu?.addItem(actItem)
 
-        for f in SkillStore.shared.folders {
-            let item = NSMenuItem(title: "\(f)/", action: nil, keyEquivalent: "")
-            item.representedObject = f
-            folderPopup.menu?.addItem(item)
-        }
+            for f in SkillStore.shared.folders {
+                let item = NSMenuItem(title: "\(f)/", action: nil, keyEquivalent: "")
+                item.representedObject = f
+                folderPopup.menu?.addItem(item)
+            }
 
-        if let idx = (0..<folderPopup.numberOfItems).first(where: { (folderPopup.item(at: $0)?.representedObject as? String) == prevRep }) {
-            folderPopup.selectItem(at: idx)
-        } else {
-            folderPopup.selectItem(at: 0)
+            if let idx = (0..<folderPopup.numberOfItems).first(where: { (folderPopup.item(at: $0)?.representedObject as? String) == prevRep }) {
+                folderPopup.selectItem(at: idx)
+            } else {
+                folderPopup.selectItem(at: 0)
+            }
         }
 
         reloadCards()
     }
 
     private func reloadCards() {
+        let rep = (folderPopup.selectedItem?.representedObject as? String) ?? "__all__"
+        let q = searchField.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
+        let skillsSig = SkillStore.shared.skills.map { "\($0.relPath):\($0.isActive):\($0.name)" }.joined(separator: "|")
+        let renderKey = "\(rep)|\(q)|\(skillsSig)|\(isLightThemeActive())|\(L10n.isFrench)"
+        if renderKey == lastRenderKey && !skillsStack.arrangedSubviews.isEmpty {
+            return
+        }
+        lastRenderKey = renderKey
+
         folderToggleRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if let folder = selectedFolderName() {
             let enableFolderBtn = makeActionButton(L10n.t("Enable All", "Tout activer"), controlSize: .small) {
@@ -193,9 +209,6 @@ final class SkillsPageController: NSObject, NSSearchFieldDelegate {
 
         let stack = skillsStack!
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-
-        let rep = (folderPopup.selectedItem?.representedObject as? String) ?? "__all__"
-        let q = searchField.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
 
         let filtered = SkillStore.shared.skills.filter { s in
             if rep == "__active__" && !s.isActive { return false }

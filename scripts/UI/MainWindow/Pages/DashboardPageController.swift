@@ -20,6 +20,7 @@ final class DashboardPageController: NSObject {
     private var domeHeadlineLabel: NSTextField!
     private var domeSubtitleLabel: NSTextField!
     private var editingPlanId: String?
+    private var lastRenderFingerprint: String = ""
 
     init(menuController: MenuBarController?) {
         self.menuController = menuController
@@ -231,7 +232,7 @@ final class DashboardPageController: NSObject {
         }
     }
 
-    func reload() {
+    func reload(force: Bool = false) {
         titleLbl.stringValue = L10n.t("Dashboard", "Tableau de bord")
         subLbl.stringValue = L10n.t(
             "Plans, breakdowns, and diagrams shared across AI conversations.",
@@ -240,6 +241,15 @@ final class DashboardPageController: NSObject {
 
         reloadWorkspacePopup()
         updateState(menuController?.blobState ?? .normal)
+
+        let rootPath = menuController?.root?.path ?? "none"
+        let activePlan = menuController?.root.flatMap { PlanStore.shared.activePlan(for: $0.path) }
+        let planCount = menuController?.root.map { PlanStore.shared.plans(for: $0.path).count } ?? 0
+        let fp = "\(rootPath)|\(activePlan?.id ?? "")|\(activePlan?.updatedAt.timeIntervalSince1970 ?? 0)|\(planCount)|\(editingPlanId ?? "")|\(isLightThemeActive())|\(L10n.isFrench)"
+        if !force && fp == lastRenderFingerprint && !stack.arrangedSubviews.isEmpty {
+            return
+        }
+        lastRenderFingerprint = fp
 
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
@@ -297,7 +307,8 @@ final class DashboardPageController: NSObject {
             proseBuf.removeAll()
         }
 
-        let checkRx = try! NSRegularExpression(pattern: #"^\s*(?:[-*+]|\d+[.)])\s*\[([ xX✓])\]\s*(.+)$"#)
+        let checkRx = try! NSRegularExpression(pattern: #"^\s*(?:[-*+]|\d+[.)])\s*\[([ xX✓]?)\]\s*(.+)$"#)
+        let prefixTaskRx = try! NSRegularExpression(pattern: #"^\s*(?:[-*+]\s*)?(todo|task|done)\s*:\s*(.+)$"#, options: .caseInsensitive)
         let calloutRx = try! NSRegularExpression(pattern: #"^\s*>\s*\[!([A-Za-z]+)\]\s*(.*)$"#)
         let tableSepRx = try! NSRegularExpression(pattern: #"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?:\s*:?-{2,}:?\s*\|?)?\s*$"#)
         let dividerRx = try! NSRegularExpression(pattern: #"^\s*(?:---+|\*\*\*+|___+)\s*$"#)
@@ -416,12 +427,21 @@ final class DashboardPageController: NSObject {
                 }
             }
 
-            // 6. Interactive Checkbox line
+            // 6. Interactive Checkbox line (- [ ], - [], -todo:, task:, -done:)
             if let km = checkRx.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
                 flushProse()
                 let mark = ns.substring(with: km.range(at: 1))
                 let done = (mark.lowercased() == "x" || mark == "✓")
                 let text = ns.substring(with: km.range(at: 2)).trimmingCharacters(in: .whitespaces)
+                blocks.append(.checkbox(lineIndex: i, done: done, text: text))
+                i += 1
+                continue
+            }
+            if !trimmed.hasPrefix(">"), let pm = prefixTaskRx.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
+                flushProse()
+                let kw = ns.substring(with: pm.range(at: 1)).lowercased()
+                let done = (kw == "done")
+                let text = ns.substring(with: pm.range(at: 2)).trimmingCharacters(in: .whitespaces)
                 blocks.append(.checkbox(lineIndex: i, done: done, text: text))
                 i += 1
                 continue
@@ -1437,7 +1457,7 @@ final class DashboardPageController: NSObject {
             } else {
                 self?.editingPlanId = plan.id
             }
-            self?.reload()
+            self?.reload(force: true)
         }
         editToggleBtn.isBordered = isEditingProse
         editToggleBtn.toolTip = isEditingProse

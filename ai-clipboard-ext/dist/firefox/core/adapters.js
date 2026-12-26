@@ -1,6 +1,6 @@
 (() => {
-  if (globalThis.__aiClipAdaptersVer === 3 && globalThis.AIClipAdapters) return;
-  globalThis.__aiClipAdaptersVer = 3;
+  if (globalThis.__aiClipAdaptersVer === 7 && globalThis.AIClipAdapters) return;
+  globalThis.__aiClipAdaptersVer = 7;
 
   function uniqueTopLevel(elements) {
     const list = Array.from(elements).filter((el) => {
@@ -65,6 +65,7 @@
           'button[aria-label*="Envoyer" i]',
           'form button[type="submit"]'
         ]),
+      
       isStreaming: () =>
         hasStopButton([
           '[data-testid="stop-button"]',
@@ -101,6 +102,7 @@
           'button[aria-label*="Send" i]',
           'button[aria-label*="Envoyer" i]'
         ]),
+      
       isStreaming: () =>
         Boolean(document.querySelector('[data-is-streaming="true"]')) ||
         hasStopButton([
@@ -129,13 +131,17 @@
         return uniqueTopLevel(chunks);
       },
       getContentElements: (turn) => {
-        // Grab ALL answer chunks inside the model turn while excluding thought panels
-        const nodes = Array.from(turn.querySelectorAll("ms-text-chunk ms-cmark-node:not(.user-chunk)")).filter(
-          (el) => !el.closest("ms-thought-chunk, .thought-panel") && (el.textContent || "").trim().length > 0
+        // Return the whole model response container so NO sibling lists, code blocks, or custom task nodes are ever skipped
+        const container = turn.querySelector('.model-prompt-container .turn-content, .turn-content, .model-prompt-container');
+        if (container && (container.textContent || "").trim().length > 0) {
+          return [container];
+        }
+        const nodes = uniqueTopLevel(
+          Array.from(turn.querySelectorAll("ms-text-chunk, ms-code-block, ms-cmark-node:not(.user-chunk)")).filter(
+            (el) => !el.closest("ms-thought-chunk, .thought-panel") && (el.textContent || "").trim().length > 0
+          )
         );
-        if (nodes.length > 0) return uniqueTopLevel(nodes);
-        const fallback = turn.querySelector('.model-prompt-container .turn-content, .turn-content, .model-prompt-container, [data-turn-role="Model" i]');
-        return [fallback || turn];
+        return nodes.length > 0 ? nodes : [turn];
       },
       getContentElement: (turn) =>
         turn.querySelector('.model-prompt-container .turn-content, .turn-content, .model-prompt-container, ms-cmark-node:not(.user-chunk), [data-turn-role="Model" i]') || turn,
@@ -161,6 +167,7 @@
           'ms-run-button button:not([aria-label*="Stop" i])',
           'button[aria-label="Run" i]'
         ]),
+      
       isStreaming: () => {
         if (
           hasStopButton([
@@ -198,8 +205,8 @@
           .filter((el) => (el.textContent || "").trim().length > 0);
       },
       getContentElements: (turn) => {
-        const blocks = uniqueTopLevel(turn.querySelectorAll("message-content .markdown, .markdown-main-panel, .markdown"));
-        return blocks.length ? blocks : [turn];
+        const panel = turn.querySelector("message-content .markdown-main-panel, message-content .markdown, message-content, .markdown-main-panel, .markdown");
+        return [panel || turn];
       },
       getContentElement: (turn) =>
         turn.querySelector("message-content .markdown, .markdown-main-panel, .markdown") || turn,
@@ -216,6 +223,7 @@
           'button[aria-label*="Envoyer" i]',
           "button.send-button"
         ]),
+      
       isStreaming: () =>
         hasStopButton([
           'button[aria-label*="Stop response" i]',
@@ -347,19 +355,23 @@
     return null;
   }
 
+  function extractTurnWithMeta(turn, adapter) {
+    if (!turn) return { text: "", warnings: [] };
+    const { toMarkdown, toMarkdownMulti, checkExtractionIntegrity } = globalThis.AIClipMarkdown;
+    const els = adapter.getContentElements ? adapter.getContentElements(turn) : [adapter.getContentElement(turn)];
+    const md = toMarkdownMulti ? toMarkdownMulti(els) : toMarkdown(els[0]);
+    const check = checkExtractionIntegrity ? checkExtractionIntegrity(els, md) : { ok: true, warnings: [] };
+    return { text: md, warnings: check.warnings };
+  }
+
   function extractTurnMarkdown(turn, adapter) {
-    if (!turn) return "";
-    const { toMarkdown, toMarkdownMulti } = globalThis.AIClipMarkdown;
-    if (adapter.getContentElements && toMarkdownMulti) {
-      const els = adapter.getContentElements(turn);
-      return toMarkdownMulti(els);
-    }
-    return toMarkdown(adapter.getContentElement(turn));
+    return extractTurnWithMeta(turn, adapter).text;
   }
 
   globalThis.AIClipAdapters = {
     getActiveAdapter,
     findTurnContaining,
-    extractTurnMarkdown
+    extractTurnMarkdown,
+    extractTurnWithMeta
   };
 })();
