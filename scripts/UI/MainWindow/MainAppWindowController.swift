@@ -641,6 +641,13 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        // Auto-refresh live macOS privacy status when switching back from System Settings
+        if activeTab == .permissions {
+            reloadPermissionsView()
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         if CommandLine.arguments.contains("--cli") || !Bundle.main.bundlePath.hasSuffix(".app") {
             NSApp.setActivationPolicy(.accessory)
