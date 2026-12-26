@@ -214,9 +214,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         currentTint = colorForState(currentState)
         applyTrayIcon(for: currentState, animated: false)
 
-        dumpSkillsController = DumpSkillsController()
-        dumpPlansController = DumpPlansController()
-        dumpActivityController = DumpActivityController()
+        // Zero-idle: pickers and main window are created lazily only on first open/shortcut
         NotificationCenter.default.addObserver(forName: .routerSkillsDidChange, object: nil, queue: .main) { [weak self] _ in
             self?.rebuildMenu()
         }
@@ -234,12 +232,6 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
         if openWindowOnLaunch {
             openDashboard()
-        } else {
-            // Silently pre-warm the window & tabs off-screen after launch so opening is instant
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                guard let self = self, self.mainWindowController == nil else { return }
-                self.mainWindowController = MainAppWindowController(controller: self)
-            }
         }
     }
 
@@ -588,6 +580,9 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     }
 
     @objc func onDumpSkills() {
+        if dumpSkillsController == nil {
+            dumpSkillsController = DumpSkillsController()
+        }
         setRouterState(.normal)
         dumpSkillsController?.show(onCopied: { [weak self] _, _ in
             self?.syncPasteboardSnapshot()
@@ -601,6 +596,9 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     }
 
     @objc func onDumpActivity() {
+        if dumpActivityController == nil {
+            dumpActivityController = DumpActivityController()
+        }
         setRouterState(.normal)
         dumpActivityController?.show(onCopied: { [weak self] _, _ in
             self?.syncPasteboardSnapshot()
@@ -618,6 +616,9 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             openDashboard()
             promptAddProject()
             return
+        }
+        if dumpPlansController == nil {
+            dumpPlansController = DumpPlansController()
         }
         setRouterState(.normal)
         dumpPlansController?.show(root: root, onCopied: { [weak self] chosenPlans, tokens in

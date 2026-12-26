@@ -612,19 +612,15 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
 
         pendingTabRefreshWork?.cancel()
         prewarmWork?.cancel()
+        // Zero-idle: load ONLY the tab the user is actually looking at
         if dirtyTabs.contains(tab) {
             let targetTab = tab
             let work = DispatchWorkItem { [weak self] in
                 guard let self = self, self.activeTab == targetTab, self.dirtyTabs.contains(targetTab) else { return }
                 self.refreshCurrentTab()
-                if !self.dirtyTabs.isEmpty {
-                    self.schedulePrewarm(delay: 0.35)
-                }
             }
             pendingTabRefreshWork = work
             DispatchQueue.main.async(execute: work)
-        } else if !dirtyTabs.isEmpty {
-            schedulePrewarm(delay: 0.35)
         }
     }
 
@@ -718,12 +714,11 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
             normalized.insert(.permissions)
         }
         dirtyTabs.formUnion(normalized)
-        syncSidebarHeader()
-        if window.isVisible && normalized.contains(activeTab) {
-            refreshCurrentTab()
-        }
-        if !dirtyTabs.isEmpty {
-            schedulePrewarm(delay: (window?.isVisible == true) ? 0.14 : 0.04)
+        if window.isVisible {
+            syncSidebarHeader()
+            if normalized.contains(activeTab) {
+                refreshCurrentTab()
+            }
         }
     }
 
