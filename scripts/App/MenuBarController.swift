@@ -106,9 +106,8 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Open Clip Dump", action: #selector(openDashboard), keyEquivalent: "o")
-        appMenu.addItem(withTitle: "Permissions…", action: #selector(openPermissions), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Security & Access…", action: #selector(openPermissions), keyEquivalent: "")
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
-        appMenu.addItem(withTitle: "Install 'clipdump' Command in PATH", action: #selector(installCLICommand), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: "Hide Clip Dump", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(NSMenuItem.separator())
@@ -426,14 +425,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         processItem.isEnabled = (root != nil)
         menu.addItem(processItem)
 
-        let cliMenuTitle = CLIShellInstaller.installedCLIPath() == nil
-            ? L10n.t("Install 'clipdump' in PATH", "Installer 'clipdump' dans PATH")
-            : L10n.t("Reinstall 'clipdump' in PATH", "Réinstaller 'clipdump' dans PATH")
-        let cliMenuItem = NSMenuItem(title: cliMenuTitle, action: #selector(installCLICommand), keyEquivalent: "")
-        cliMenuItem.target = self
-        menu.addItem(cliMenuItem)
-
-        let permsItem = NSMenuItem(title: L10n.t("Permissions…", "Permissions…"), action: #selector(openPermissions), keyEquivalent: "")
+        let permsItem = NSMenuItem(title: L10n.t("Security & Access…", "Sécurité et accès…"), action: #selector(openPermissions), keyEquivalent: "")
         permsItem.target = self
         menu.addItem(permsItem)
 
