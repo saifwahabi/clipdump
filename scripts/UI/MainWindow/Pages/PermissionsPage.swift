@@ -4,14 +4,16 @@ import QuartzCore
 import UniformTypeIdentifiers
 
 extension MainAppWindowController {
-    // MARK: Bottom Tab - AI Permissions & macOS Privacy
+    // MARK: Unified Tab - Security, Trusted Apps, AI Permissions & macOS Privacy
 
     func reloadPermissionsView() {
         let stack = permissionsStack!
         let s = CommandSettingsStore.shared.settings
+        let privacyRows = SystemPrivacyStatus.snapshot()
+        let privSig = SystemPrivacyStatus.signature(privacyRows)
         let permSig = s.aiPermissions.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.rawValue)" }.joined(separator: ",")
         let srcSig = controller?.store?.sources.sorted { $0.key < $1.key }.map { "\($0.key)=\(($0.value["enabled"] as? Bool) ?? true)" }.joined(separator: ",") ?? ""
-        let renderKey = "\(securitySegmentIndex)|\(permSig)|\(srcSig)|\(s.batchConfirmEnabled)|\(s.notifyOnAutoActions)|\(s.commandSecurityMode.rawValue)|\(isLightThemeActive())|\(L10n.isFrench)"
+        let renderKey = "\(permSig)|\(srcSig)|\(privSig)|\(s.batchConfirmEnabled)|\(s.notifyOnAutoActions)|\(s.commandSecurityMode.rawValue)|\(isLightThemeActive())|\(L10n.isFrench)"
         if renderKey == lastPermissionsRenderKey && !stack.arrangedSubviews.isEmpty {
             return
         }
@@ -19,7 +21,7 @@ extension MainAppWindowController {
 
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        let appCount = controller?.store?.sources.count ?? 0
+        // 1. Header
         let headerRow = NSStackView()
         headerRow.orientation = .horizontal
         headerRow.alignment = .centerY
@@ -32,10 +34,10 @@ extension MainAppWindowController {
 
         let titleLbl = NSTextField(labelWithString: L10n.t("Security & Access", "Sécurité et accès"))
         titleLbl.font = NSFont.systemFont(ofSize: 22, weight: .bold)
-        let subText = securitySegmentIndex == 1
-            ? L10n.t("Choose which apps can trigger actions when you copy text.", "Choisissez quelles applications peuvent déclencher des actions lors d'une copie.")
-            : L10n.t("Manage AI action permissions, macOS privacy access, and trusted source apps.", "Gérez les permissions des actions IA, la confidentialité macOS et les apps autorisées.")
-        let subLbl = NSTextField(labelWithString: subText)
+        let subLbl = NSTextField(labelWithString: L10n.t(
+            "Trusted apps, AI action permissions, and macOS privacy — all in one view.",
+            "Applications autorisées, permissions IA et confidentialité macOS en un seul endroit."
+        ))
         subLbl.font = NSFont.systemFont(ofSize: 13)
         subLbl.textColor = .secondaryLabelColor
         titleStack.addArrangedSubview(titleLbl)
@@ -46,78 +48,29 @@ extension MainAppWindowController {
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         headerRow.addArrangedSubview(spacer)
 
-        if securitySegmentIndex == 1 {
-            if let st = controller?.store {
-                let enableAll = makeActionButton(L10n.t("Allow All", "Tout autoriser"), controlSize: .small) { [weak self] in
-                    for item in st.sources { st.setEnabled(item.key, true) }
-                    self?.reloadPermissionsView()
-                }
-                let disableAll = makeActionButton(L10n.t("Pause All", "Tout bloquer"), controlSize: .small) { [weak self] in
-                    for item in st.sources { st.setEnabled(item.key, false) }
-                    self?.reloadPermissionsView()
-                }
-                headerRow.addArrangedSubview(enableAll)
-                headerRow.addArrangedSubview(disableAll)
-            }
-        } else {
-            let fluidBtn = makeActionButton(L10n.t("Fluid (Notify)", "Fluide (Notifier)"), controlSize: .small) { [weak self] in
-                CommandSettingsStore.shared.applyPermissionPreset("fluid")
-                self?.reloadPermissionsView()
-            }
-            let balancedBtn = makeActionButton(L10n.t("Balanced", "Équilibré"), controlSize: .small) { [weak self] in
-                CommandSettingsStore.shared.applyPermissionPreset("balanced")
-                self?.reloadPermissionsView()
-            }
-            let strictBtn = makeActionButton(L10n.t("Ask All", "Tout demander"), controlSize: .small) { [weak self] in
-                CommandSettingsStore.shared.applyPermissionPreset("strict")
-                self?.reloadPermissionsView()
-            }
-            headerRow.addArrangedSubview(fluidBtn)
-            headerRow.addArrangedSubview(balancedBtn)
-            headerRow.addArrangedSubview(strictBtn)
+        let fluidBtn = makeActionButton(L10n.t("Fluid", "Fluide"), controlSize: .small) { [weak self] in
+            CommandSettingsStore.shared.applyPermissionPreset("fluid")
+            self?.lastPermissionsRenderKey = ""
+            self?.reloadPermissionsView()
         }
+        let balancedBtn = makeActionButton(L10n.t("Balanced", "Équilibré"), controlSize: .small) { [weak self] in
+            CommandSettingsStore.shared.applyPermissionPreset("balanced")
+            self?.lastPermissionsRenderKey = ""
+            self?.reloadPermissionsView()
+        }
+        let strictBtn = makeActionButton(L10n.t("Ask All", "Tout demander"), controlSize: .small) { [weak self] in
+            CommandSettingsStore.shared.applyPermissionPreset("strict")
+            self?.lastPermissionsRenderKey = ""
+            self?.reloadPermissionsView()
+        }
+        headerRow.addArrangedSubview(fluidBtn)
+        headerRow.addArrangedSubview(balancedBtn)
+        headerRow.addArrangedSubview(strictBtn)
 
         stack.addArrangedSubview(headerRow)
         headerRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
 
-        // Unified Switcher: AI Permissions & Privacy | Trusted Apps
-        let segRow = NSStackView()
-        segRow.orientation = .horizontal
-        segRow.alignment = .centerY
-        let appsLabel = appCount > 0
-            ? L10n.t("Trusted Apps (\(appCount))", "Apps autorisées (\(appCount))")
-            : L10n.t("Trusted Apps", "Apps autorisées")
-        let topSeg = ActionSegmentedControl(
-            labels: [
-                L10n.t("AI Permissions & Privacy", "Permissions IA & macOS"),
-                appsLabel
-            ],
-            trackingMode: .selectOne,
-            target: nil,
-            action: nil
-        )
-        topSeg.target = topSeg
-        topSeg.action = #selector(ActionSegmentedControl.triggerSegment)
-        topSeg.segmentStyle = .rounded
-        topSeg.selectedSegment = securitySegmentIndex
-        topSeg.onSegmentChanged = { [weak self] idx in
-            self?.securitySegmentIndex = idx
-            self?.reloadPermissionsView()
-        }
-        segRow.addArrangedSubview(topSeg)
-        let segSp = NSView(); segSp.setContentHuggingPriority(.init(1), for: .horizontal)
-        segRow.addArrangedSubview(segSp)
-        stack.addArrangedSubview(segRow)
-        segRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
-
-        if securitySegmentIndex == 1 {
-            appendTrustedAppsSection(to: stack, includeHeader: false) { [weak self] in
-                self?.reloadPermissionsView()
-            }
-            return
-        }
-
-        // Behavior card
+        // 2. Behavior Card
         let behStack = NSStackView()
         behStack.orientation = .vertical
         behStack.alignment = .leading
@@ -150,7 +103,7 @@ extension MainAppWindowController {
 
         let batchRow = makePermToggleRow(
             title: L10n.t("Batch Approval (Stop Repeated Popups)", "Approbation par lot"),
-            subtitle: L10n.t("Adds 'Allow All (N)' (⌘Return) so 5 calendar deletes ask once instead of 5 times.", "Permet d'autoriser tout un lot avec ⌘Entrée."),
+            subtitle: L10n.t("Adds 'Allow All (N)' (⌘Return) so multiple actions ask once instead of repeating.", "Permet d'autoriser tout un lot avec ⌘Entrée."),
             isOn: s.batchConfirmEnabled
         ) { newVal in
             CommandSettingsStore.shared.update { $0.batchConfirmEnabled = newVal }
@@ -174,7 +127,46 @@ extension MainAppWindowController {
         stack.addArrangedSubview(behCard)
         behCard.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
 
-        // AI Categories Card
+        // 3. Trusted Apps Section (Inline — no separate sub-tab!)
+        let appCount = controller?.store?.sources.count ?? 0
+        let appsHdrRow = NSStackView()
+        appsHdrRow.orientation = .horizontal
+        appsHdrRow.alignment = .centerY
+        appsHdrRow.spacing = 8
+
+        let appsHdr = NSTextField(labelWithString: appCount > 0
+            ? L10n.t("Trusted Apps (\(appCount))", "Apps autorisées (\(appCount))")
+            : L10n.t("Trusted Apps", "Apps autorisées"))
+        appsHdr.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        appsHdr.textColor = .secondaryLabelColor
+        appsHdrRow.addArrangedSubview(appsHdr)
+
+        let appsSp = NSView(); appsSp.setContentHuggingPriority(.init(1), for: .horizontal)
+        appsHdrRow.addArrangedSubview(appsSp)
+
+        if let st = controller?.store {
+            let allowAll = makeActionButton(L10n.t("Allow All", "Tout autoriser"), controlSize: .small) { [weak self] in
+                for item in st.sources { st.setEnabled(item.key, true) }
+                self?.lastPermissionsRenderKey = ""
+                self?.reloadPermissionsView()
+            }
+            let pauseAll = makeActionButton(L10n.t("Pause All", "Tout bloquer"), controlSize: .small) { [weak self] in
+                for item in st.sources { st.setEnabled(item.key, false) }
+                self?.lastPermissionsRenderKey = ""
+                self?.reloadPermissionsView()
+            }
+            appsHdrRow.addArrangedSubview(allowAll)
+            appsHdrRow.addArrangedSubview(pauseAll)
+        }
+        stack.addArrangedSubview(appsHdrRow)
+        appsHdrRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+
+        appendTrustedAppsSection(to: stack, includeHeader: false) { [weak self] in
+            self?.lastPermissionsRenderKey = ""
+            self?.reloadPermissionsView()
+        }
+
+        // 4. AI Action Permissions Card
         let catHeader = NSTextField(labelWithString: L10n.t("AI Action Permissions", "Permissions des actions IA"))
         catHeader.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         catHeader.textColor = .secondaryLabelColor
@@ -246,7 +238,7 @@ extension MainAppWindowController {
             }
         }
 
-        // Shell & Terminal Row synced with CommandSecurityMode
+        // Shell & Terminal Row
         let shellRow = NSStackView()
         shellRow.orientation = .horizontal
         shellRow.spacing = 12
@@ -297,11 +289,28 @@ extension MainAppWindowController {
         stack.addArrangedSubview(catCard)
         catCard.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
 
-        // macOS System Privacy Card
+        // 5. macOS System Privacy Card (live status + Grant / Open Settings + Refresh)
+        let sysHdrRow = NSStackView()
+        sysHdrRow.orientation = .horizontal
+        sysHdrRow.alignment = .centerY
+        sysHdrRow.spacing = 8
+
         let sysHeader = NSTextField(labelWithString: L10n.t("macOS System Privacy", "Confidentialité macOS"))
         sysHeader.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
         sysHeader.textColor = .secondaryLabelColor
-        stack.addArrangedSubview(sysHeader)
+        sysHdrRow.addArrangedSubview(sysHeader)
+
+        let sysSp = NSView(); sysSp.setContentHuggingPriority(.init(1), for: .horizontal)
+        sysHdrRow.addArrangedSubview(sysSp)
+
+        let refreshPrivBtn = makeActionButton(L10n.t("Refresh", "Actualiser"), symbol: "arrow.clockwise", controlSize: .small) { [weak self] in
+            self?.lastPermissionsRenderKey = ""
+            self?.reloadPermissionsView()
+        }
+        sysHdrRow.addArrangedSubview(refreshPrivBtn)
+
+        stack.addArrangedSubview(sysHdrRow)
+        sysHdrRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
 
         let sysStack = NSStackView()
         sysStack.orientation = .vertical
@@ -309,7 +318,6 @@ extension MainAppWindowController {
         sysStack.spacing = 0
         sysStack.edgeInsets = NSEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
 
-        let privacyRows = SystemPrivacyStatus.snapshot()
         for (idx, p) in privacyRows.enumerated() {
             let row = NSStackView()
             row.orientation = .horizontal
@@ -321,7 +329,7 @@ extension MainAppWindowController {
             ic.translatesAutoresizingMaskIntoConstraints = false
             ic.widthAnchor.constraint(equalToConstant: 20).isActive = true
             ic.heightAnchor.constraint(equalToConstant: 20).isActive = true
-            ic.image = makeSymbol(p.symbol, pointSize: 14, weight: .medium, color: p.granted ? .systemGreen : .systemOrange)
+            ic.image = makeSymbol(p.symbol, pointSize: 14, weight: .medium, color: p.state.color)
             row.addArrangedSubview(ic)
 
             let txt = NSStackView()
@@ -340,10 +348,20 @@ extension MainAppWindowController {
             let sp = NSView(); sp.setContentHuggingPriority(.init(1), for: .horizontal)
             row.addArrangedSubview(sp)
 
-            let statusLbl = NSTextField(labelWithString: p.granted ? L10n.t("Granted", "Autorisé") : L10n.t("Needs Access", "À autoriser"))
+            let statusLbl = NSTextField(labelWithString: p.state.displayText)
             statusLbl.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
-            statusLbl.textColor = p.granted ? .systemGreen : .systemOrange
+            statusLbl.textColor = p.state.color
             row.addArrangedSubview(statusLbl)
+
+            if p.canRequestDirectly {
+                let grantBtn = makeActionButton(L10n.t("Grant", "Autoriser"), controlSize: .small, accent: true) { [weak self] in
+                    SystemPrivacyStatus.requestAccess(for: p.kind) {
+                        self?.lastPermissionsRenderKey = ""
+                        self?.reloadPermissionsView()
+                    }
+                }
+                row.addArrangedSubview(grantBtn)
+            }
 
             let openBtn = makeActionButton(L10n.t("Open Settings", "Ouvrir"), controlSize: .small) {
                 if let url = URL(string: p.settingsURL) {
@@ -365,5 +383,16 @@ extension MainAppWindowController {
         let sysCard = makeGlassCardBox(highlighted: false, innerStack: sysStack)
         stack.addArrangedSubview(sysCard)
         sysCard.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+
+        if privacyRows.contains(where: { !$0.granted }) {
+            let note = NSTextField(wrappingLabelWithString: L10n.t(
+                "Note: macOS tracks Calendar, Reminders, Contacts & Full Disk Access per app bundle. If you granted access to Terminal or an older Clip Dump build, re-toggle Clip Dump in System Settings and click Refresh.",
+                "Note : macOS gère les accès par application. Si vous avez autorisé le Terminal ou une ancienne version, réactivez Clip Dump dans Réglages Système puis cliquez sur Actualiser."
+            ))
+            note.font = NSFont.systemFont(ofSize: 11)
+            note.textColor = .tertiaryLabelColor
+            stack.addArrangedSubview(note)
+            note.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -56).isActive = true
+        }
     }
 }

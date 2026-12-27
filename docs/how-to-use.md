@@ -7,9 +7,9 @@
 ## 1. How the Clipboard Control Loop Works
 
 1. **Teach the AI once:** Open **Skills** or **About** and click **Copy Master Prompt** (or paste `docs/master-prompt.md` into your AI's System Instructions).
-2. **Share context (`⌘⇧D` / `⌘⇧S` / `⌘⇧P`):** Pick project files, PDFs, images (with Vision OCR), skills, or plans and copy them into your clipboard, then paste into your AI chat.
+2. **Share context (`⌘⇧D` / `⌘⇧S` / `⌘⇧P` / `⌘⇧A`):** Pick project files, PDFs, images (with Vision OCR), skills, plans, or recent timestamped activity entries and copy them into your clipboard, then paste into your AI chat.
 3. **Copy the AI's reply:** Whenever the AI outputs root-level `## @@<action>` frames, Clip Dump automatically detects them on your clipboard:
-   - **Read / search / calendar-free / mail-read** commands run on a background queue and merge their outputs into a single **`# CONTEXT BUNDLE`** back on your clipboard—just press `⌘V` into the AI chat.
+   - **Read / search / calendar-free / mail-read** commands run on a background queue and merge into a single **`# CLIP DUMP REPORT`** (`Local:` timestamp, `## Actions`, `## Results`, and `## Errors`—never losing successful reads on partial failures)—just press `⌘V` into the AI chat.
    - **File edits (`@@replace`, `@@full`, `@@insert`)** save an atomic undo snapshot first, update the file cleanly, and optionally create an atomic Git turn checkpoint.
    - **Commands, external sends, links & deletes** open a bounded, scrollable confirmation preview so nothing risky executes without your approval.
 
@@ -20,6 +20,7 @@
 | **`⌘⇧D`** | Open File, Folder, `#tag`, PDF & Image OCR Picker (`dump-src`) |
 | **`⌘⇧S`** | Open Skills Picker / Copy Master Prompt |
 | **`⌘⇧P`** | Open Project Plans Picker |
+| **`⌘⇧A`** | Open Timestamped Activity & Resume Picker (filter, stage, live preview, `Copy Resume` / `Copy Full`) |
 | **`⌘O`** | Open Clip Dump Main Window |
 | **`⌘,`** | Open Settings |
 
@@ -41,9 +42,9 @@ Both the **Menu Bar Tray Icon**, the **Sidebar Gem & Status Dot**, and the **Das
 | :--- | :--- | :--- | :--- | :--- |
 | **Electric Blue** | `Watching` | Active and listening to your clipboard (default idle state). | Silent | Tall pill eyes smoothly tracking your cursor. |
 | **Greenish-Blue Blink** | `Running / Thinking` | Processing in the background (reads, greps, replacements, shell scripts, Calendar, Mail, Reminders). Wait for the pulse to finish! | `Tink` | Focused pulsing pill eyes scanning while `Dashboard` shows the exact running command. |
-| **Radiant Purple** | `Copied` | A `# CONTEXT BUNDLE`, file dump, skill, or error diagnostic is in your clipboard ready to `⌘V` into AI. | `Pop` | Quick blink + subtle bounce. |
+| **Radiant Purple** | `Copied` | A `# CLIP DUMP REPORT`, file dump, skill, or activity export is in your clipboard ready to `⌘V` into AI. | `Pop` | Quick blink + subtle bounce. |
 | **Emerald Green** | `Written / Success` | Files, plans, Git checkpoints, Calendar/Reminder edits, or timers succeeded cleanly. | `Glass` | Happy smiling arch eyes + bounce. |
-| **Ruby Red** | `Error / Blocked` | An action failed or was cancelled/blocked. Failure diagnostics (`# CLIPDUMP ACTION ERRORS`) are auto-copied for instant AI self-repair. | `Basso` | Slanted angry brow eyes + horizontal shake. |
+| **Ruby Red** | `Error / Blocked` | An action failed or was cancelled/blocked. Unified `# CLIP DUMP REPORT` keeps any successful outputs alongside `## Errors` for instant AI self-repair. | `Basso` | Slanted angry brow eyes + horizontal shake. |
 | **Amber Yellow** | `Ignored` | Regular human copy (no `## @@` frames) or from a disabled app in **Trusted Apps**. | Silent | Flat half-lidded deadpan eyes. |
 | **Silver-White** | `Paused` | Clipboard monitoring is paused (`Watch Clipboard` toggled off). | Silent | White dome with calm dark eyes. |
 
@@ -80,7 +81,7 @@ Multiple read commands in a single AI reply merge automatically into one `# CONT
 
 ## 4. Shell Commands, Terminal & Git
 
-- `## @@command: <cmd> [#copy]` *(aliases: `cmd`, `run`, `sh`, `@@commande`)* — Runs headlessly via `/bin/zsh -lc`, gated by your Workspace Security Policy (`Ask me every time` / `Allowlist` / `Auto`) with a bounded scrollable approval modal. Add `#copy` to copy stdout/stderr back to clipboard.
+- `## @@command: <label|cmd> [#copy] [#quiet] [#steps] [#continue] [#allow-fail] [#timeout=N]` *(aliases: `cmd`, `run`, `sh`, `@@commande`)* — Supports bracketed `[#flag]` tokens, optional `cwd:`, `timeout:` (up to 600s), `runtime:` (`zsh`/`bash`/`python3`/`node`/`swift`), `env: KEY=VAL`, named **`step: <Label> | <cmd>`** pipelines (renders a clean summary table + per-step output cards), and fenced ```python``` / ```node``` / ```swift``` / ```sh``` scripts.
 - `## @@terminal: <cmd>` *(alias: `@@term`)* — Opens visibly in your configured terminal app (`Terminal.app`, `Ghostty`, `iTerm2`, or `Warp`).
 - `## @@git: <subcommand>` — Supports `status`, `diff`, `log`, `branch <name>`, `add <paths>`, `commit -m "<msg>"`, and `checkpoint "<msg>"` (`git add -A && git commit`).
 
@@ -92,13 +93,16 @@ Plans are stored as real `.md` files (default App Support or custom folder per p
 
 - `## @@ai: <Name>` — Attributes plan edits to an AI name.
 - `## @@plan: <Title> [#append]` — Create/overwrite a plan (or `#append`).
+- `## @@plan-check: [Title] | <T1,T2..T5|group:Name|all|query>` · `## @@plan-uncheck: [Title] | <refs>` — Tick/untick tasks in one frame.
+- `## @@plan-group: [Title] | <Group Name>` — Add a new task group or append tasks into an existing group.
+- `## @@plan-tasks[: Title]` — Batch task ops (`done:`, `todo:`, `toggle:`, `group:`, `add:`, `note:`, `rename:`, `remove:`, `done-group:`, `done-all`).
 - `## @@plan-replace: <Title>` — Patch a plan via `change this :` / `to this :`.
 - `## @@plan-insert: <Title> after <anchor>` — Insert content relative to an anchor.
-- `## @@plan-tree` · `## @@plan-read[: <Title|all>]` · `## @@plan-search: <query>` · `## @@plan-move: <old> -> <new>` · `## @@plan-delete: <Title>`.
+- `## @@plan-tree` · `## @@plan-read[: <Title|all>]` *(includes Task Index `T1..` & group progress)* · `## @@plan-search: <query>` · `## @@plan-move: <old> -> <new>` · `## @@plan-delete: <Title>`.
 
 ### Rich UI Elements Supported Inside Plans
-- `- [ ]` / `- [x]` interactive checkboxes (clicking toggles the `.md` file + updates the plan progress bar).
-- ```` ```chart ```` JSON charts (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`) that reflow automatically with window width.
+- `- [ ]` / `- []` / **`-todo:`** / **`task:`** / **`done:`** interactive checkboxes (prefer `-todo:` / `done:` in web chats so browser UIs never strip HTML checkboxes; normalized to `- [ ]` / `- [x]` on save).
+- ```` ```chart ```` JSON charts (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`; accepts both `"data": [{"label","value"}]` and `"labels"`+`"values"` arrays) that reflow automatically with window width.
 - ```` ```mermaid ```` diagrams (`flowchart`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`) with **Fit / 100%** toggle.
 - **Runnable Script Cards (`▶ Run` + Terminal button):** ```` ```zsh ````, ```` ```bash ````, ```` ```sh ````, ```` ```python ````, ```` ```node ````, ```` ```swift ````, ```` ```ruby ```` render a Play button gated by Security Policy with an inline collapsible output console.
 - **Action Button Strips:** ```` ```actions ```` blocks with lines like `Run Tests | cmd: swift test`, `Open Terminal | term: ls`, `Open Site | url: https://...`, `Copy Tag | copy: ## @@resume`.
@@ -114,6 +118,7 @@ Reusable prompt files stored in `~/Library/Application Support/ClipDump/skills/`
 - `## @@skill-search: <pattern>` — Search across skills.
 - `## @@skill-create: <folder>/<file>.md [#inactive]` — Create/update a skill (supports YAML frontmatter `name`, `description`, `language`, `tags`).
 - `## @@skill-edit: <path>` · `## @@skill-insert: <path> after <anchor>` · `## @@skill-move: <old> -> <new>` · `## @@skill-delete: <path>` · `## @@skill-enable: <target>` · `## @@skill-disable: <target>`.
+- `## @@actions-read[: <group|action>]` *(alias: `@@help`)* — Browse the full Actions Gallery reference (descriptions, usage, aliases, permissions) right from AI chat.
 
 ---
 
@@ -156,7 +161,7 @@ All date/range params accept `today`, `yesterday`, `tomorrow`, weekdays (`monday
 ### Mail (`Mail.app`) & Messages with File Attachments
 File attachments are fully supported across **Mail** and **Messages**. You can attach files using body lines (`attach: <path>`, `file: <path>`, `pj: <path>`) or trailing pipe syntax (`to | subject | file1, file2`). Paths can be workspace-relative (`docs/report.pdf`), home-relative (`~/Documents/notes.pdf`), absolute, or raw Finder `file://` URLs (with `%20` auto-decoded). Secret `.env*` files are blocked automatically.
 
-- `## @@mail-read[: <count|unread|flagged>]` · `## @@mail-find: <query> [| <count>]` · `## @@mail-open: <query>`
+- `## @@mail-read[: <count|unread|flagged>] [| <mailbox>]` · `## @@mail-find: <query> [| <count>] [| <mailbox>]` · `## @@mail-open: <query> [| <mailbox>] [#ocr] [#images] [#no-ocr]` *(lists attachments, auto-OCRs images & PDFs, `#images` exports photos to pasteboard)*
 - `## @@mail-draft: <to_or_name> | <subject> [| attach_path]` *(body below)* — Opens visible draft in Mail.app with files attached.
 - `## @@mail-reply: <subject_or_sender> [| attach_path]` *(body below)* — Opens visible reply draft with attachments.
 - `## @@mail-send: <to_or_name> | <subject> [| attach_path]` *(body below)* — Sends email directly (gated by Permissions tab; displays attached files & sizes in confirmation preview).
@@ -179,7 +184,7 @@ Attached are the latest guides and documentation for review.
 
 - `## @@messages-draft: <name_or_phone> [| attach_path]` *(body below)* — Resolves contact & opens a native macOS message compose window pre-filled with recipient, text, and files via `NSSharingService`.
 - `## @@messages-send: <name_or_phone> [| attach_path]` *(body below)* — Sends message and attached files via Messages.app (gated by Permissions tab).
-- `## @@messages-read[: <count|contact>]` / `## @@messages-find: <query> [| <count>]` — Reads `~/Library/Messages/chat.db` *(requires Full Disk Access in macOS Privacy & Security)*.
+- `## @@messages-read[: <count|contact>] [| <count>] [#ocr] [#images] [#no-ocr]` / `## @@messages-find: <query> [| <count>] [#ocr] [#images] [#no-ocr]` — Reads `~/Library/Messages/chat.db` including `attributedBody` text, contact display names, attachment metadata, image OCR, PDF text, and `#images` export *(requires Full Disk Access)*.
 
 ```markdown
 ## @@messages-draft: Dad
@@ -219,9 +224,9 @@ body:
 
 ---
 
-## 9. Unified AI Permissions & Notification System
+## 9. Unified Security & Access + Actions Gallery
 
-Clip Dump features a dedicated **Permissions** tab pinned at the bottom of the sidebar (`lock.shield.fill`) giving you complete, transparent control over how AI actions execute on your Mac.
+Clip Dump features a unified **Security** tab pinned at the bottom of the sidebar (`lock.shield.fill`) containing **Behavior toggles**, **Trusted Apps**, **AI Action Permissions**, and live **macOS System Privacy** (`Granted` / `Write Only` / `Not Requested` / `Denied` with `Grant` & `Refresh`) in one single scrollable view—plus a virtualized **Actions** gallery tab with search, descriptions, `Copy @@`, and `Copy Reference for AI`.
 
 ### Granular Action Policies (`Allow` · `Notify` · `Ask` · `Block`)
 Every external and mutating action is governed by a policy you can tune per category:
@@ -272,8 +277,9 @@ Located under `ai-clipboard-ext/`, the extension connects **Google AI Studio, Ch
   - **`Clip Dump`:** Normalizes root-level `@@` frames and strips UI noise (e.g. "Copy code", SVG buttons).
   - **`@@docs`:** Wraps the entire reply in a Clip Dump note frame (`## @@docs: dump/YYYY-MM-DD_<site>-<slug>.md`).
   - **`Raw MD`:** Copies raw Markdown without header normalization.
-- **Auto-Paste Clip Dump:** Detects incoming `# CONTEXT BUNDLE` results arriving on your clipboard and drops them straight into the active prompt box (100% human-in-the-loop: fills the box ready for review, **never** auto-sends).
-- **AppKit UI & Snap Buttons:** Compact macOS-styled popover with tactile snap-toggle buttons for instant one-click activation. Settings broadcast live to all tabs with zero page reload required.
+- **Zero-Noise Isolated World (`v0.4.1`):** Pure isolated-world DOM extraction (`~350ms` settle after streaming finishes)—no background polling, no synthetic button/menu clicking, no `MAIN`-world hooks, and no `fetch` interception. Use **Raw Mode** on Google AI Studio when copying complex Mermaid diagrams.
+- **Auto-Paste Clip Dump:** Classifies incoming `# CLIP DUMP REPORT`, `# COMMAND STEPS`, errors, and legacy `# CONTEXT BUNDLE` outputs (`Dump Only` / `Bundles+Err` / `Any Text`, `Append` / `Replace`, `Focused` / `Active`) and fills the prompt box on tab focus or `⌥⇧V`—**never** auto-sends.
+- **AppKit UI & Snap Buttons:** Compact macOS-styled popover with Copy Target (`Smart`/`Hover`/`Latest`), `Copy Now` / `Paste Now`, and live status feedback.
 
 ---
 
@@ -289,11 +295,21 @@ protocol ClipDumpAction {
     static var permission: AIPermissionCategory? { get }
     static var isReadAction: Bool { get }
     static var usage: String { get }
+    static var description: String { get }
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome
 }
 ```
 
 ### Adding a New Command in 2 Minutes:
-1. Create `scripts/actions/<group>/<New>Action.swift` implementing `ClipDumpAction`.
+1. Create `scripts/actions/<group>/<New>Action.swift` implementing `ClipDumpAction` (add `static let description = "..."` or register in `ActionCatalog.swift`).
 2. Add `<New>Action.self` to `ActionRegistry.all` in `scripts/actions/ActionRegistry.swift`.
-3. Run `./install --fast` — `scripts/build-app.sh` auto-discovers all files under `scripts/` and the command instantly gets alias resolution, Permissions tab mapping, read-inflow bundling, and dynamic in-app documentation under **About → Commands**!
+3. Run `./install --fast` — `scripts/build-app.sh` auto-discovers all files under `scripts/` and the command instantly gets alias resolution, Security tab mapping, report bundling, `@@actions-read` discovery, and an automatic card in the **Actions** gallery!
+
+---
+
+## 12. Quick Troubleshooting
+
+- **Calendar / Reminders / Contacts says denied after reinstalling:** Ad-hoc builds (`codesign --sign -`) can occasionally require re-toggling **Clip Dump** in **System Settings → Privacy & Security**, then clicking **Refresh** in the **Security** tab (or **Grant** if status is `Not Requested`).
+- **Messages history (`@@messages-read` / `@@messages-find`) blocked:** Enable **Full Disk Access** for `ClipDump.app` (and your Terminal if running CLI). Drafts & sends (`@@messages-draft` / `@@messages-send`) work without Full Disk Access.
+- **Google AI Studio Mermaid diagrams copy as `Diagram`:** Extension `v0.4.1` stays pure isolated-world (`0` clicks, `0` detection). Toggle **Raw Mode** on AI Studio for that turn when you need raw ` ```mermaid ` source; `-todo:` / `done:` tasks and `chart` JSON copy cleanly in Rendered Mode too.
+- **Keep prose safe from accidental execution:** Never start a normal sentence with bare `@@action`—wrap syntax mentions in backticks (`` `@@plan-read` ``).
