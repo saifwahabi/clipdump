@@ -1,4 +1,3 @@
-````markdown
 # Clip Dump
 
 **A zero-idle macOS AI clipboard control plane — not a clipboard history list.**
@@ -68,4 +67,3 @@ pkill -x ClipDump 2>/dev/null; command rm -rf /Applications/ClipDump.app ~/Appli
 ## License
 
 [Created by **Saif Wahabi**.](LICENSE)
-````

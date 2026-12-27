@@ -16,7 +16,9 @@ enum FullAction: ClipDumpAction {
         let info = ["full", ctx.tag.isEmpty ? "" : "#\(ctx.tag)"].filter { !$0.isEmpty }.joined(separator: " ")
         let ext = target.pathExtension.lowercased()
         let isMarkdownDoc = (ext == "md" || ext == "mdx")
-        let bodyText = isMarkdownDoc ? ctx.body : stripOptionalCodeFence(ctx.body)
+        let parsed = stripOptionalCodeFenceWithLang(ctx.body)
+        let shouldStripFence = parsed.wasFenced && (!isMarkdownDoc || parsed.lang.isEmpty || parsed.lang == "md" || parsed.lang == "markdown" || parsed.lang == "mdx")
+        let bodyText = shouldStripFence ? parsed.code : ctx.body
         let content = bodyText.hasSuffix("\n") || bodyText.isEmpty ? bodyText : bodyText + "\n"
         let res = writeFile(target: target, rel: rel, content: content, info: info, dryRun: ctx.dryRun)
         let fullChange = ActionChangeItem(label: res.badge, before: clipSnippet(prevFull), after: clipSnippet(content))

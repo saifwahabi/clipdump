@@ -1,4 +1,3 @@
-````markdown
 # AI Clipboard Bridge (`v0.4.1`)
 
 Zero-noise, isolated-world cross-browser MV3 extension connecting AI web chats (**Google AI Studio, ChatGPT, Claude, Gemini, Perplexity, DeepSeek, Grok**) to **Clip Dump for macOS**.
@@ -29,4 +28,3 @@ sh ai-clipboard-ext/scripts/build.sh
 ## Load
 - **Chromium (Helium, Chrome, Edge, Brave, Arc):** `chrome://extensions` → **Developer mode** → **Load unpacked** → `ai-clipboard-ext/dist/chromium`.
 - **Firefox:** `npx web-ext run --source-dir ai-clipboard-ext/dist/firefox` (or temporary load in `about:debugging`).
-````
