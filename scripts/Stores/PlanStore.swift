@@ -54,7 +54,57 @@ struct ProjectPlan: Codable, Equatable {
     var isArchived: Bool
 
     var doneCount: Int { tasks.filter { $0.done }.count }
-    var remainingMinutes: Int { tasks.filter { !$0.done }.reduce(0) { $0 + max(0, $1.estimatedMinutes) } }
+    var remainingMinutes: Int {
+        var total = 0
+        for idx in tasks.indices {
+            let t = tasks[idx]
+            if t.done { continue }
+            let sub = subtreeIndices(of: idx)
+            if sub.isEmpty {
+                total += max(0, t.estimatedMinutes)
+            } else {
+                let childHasDur = sub.contains { tasks[$0].estimatedMinutes > 0 }
+                if !childHasDur {
+                    total += max(0, t.estimatedMinutes)
+                }
+            }
+        }
+        return total
+    }
+
+    func subtreeIndices(of index: Int) -> [Int] {
+        guard index >= 0 && index < tasks.count else { return [] }
+        let baseIndent = tasks[index].indentLevel
+        var result: [Int] = []
+        var j = index + 1
+        while j < tasks.count && tasks[j].indentLevel > baseIndent {
+            result.append(j)
+            j += 1
+        }
+        return result
+    }
+
+    func isLeafTask(at index: Int) -> Bool {
+        return subtreeIndices(of: index).isEmpty
+    }
+
+    func directChildStats(of index: Int) -> (done: Int, total: Int) {
+        let sub = subtreeIndices(of: index)
+        guard !sub.isEmpty else { return (0, 0) }
+        let targetIndent = tasks[sub[0]].indentLevel
+        let direct = sub.filter { tasks[$0].indentLevel == targetIndent }
+        return (direct.filter { tasks[$0].done }.count, direct.count)
+    }
+
+    func effectiveRemainingMinutes(at index: Int) -> Int {
+        guard index >= 0 && index < tasks.count else { return 0 }
+        let t = tasks[index]
+        if t.done { return 0 }
+        let sub = subtreeIndices(of: index)
+        if sub.isEmpty { return max(0, t.estimatedMinutes) }
+        let leafSum = sub.filter { isLeafTask(at: $0) && !tasks[$0].done }.reduce(0) { $0 + max(0, tasks[$1].estimatedMinutes) }
+        return leafSum > 0 ? leafSum : max(0, t.estimatedMinutes)
+    }
 
     init(
         id: String,
@@ -694,11 +744,11 @@ final class PlanStore {
         let checkboxes = parsePlanCheckboxLines(from: content)
         let oldByTitle = Dictionary(grouping: existing, by: { $0.title.lowercased() })
         var updatedTasks: [PlanTask] = []
-        var usedIds = Set<String>()
+        var usedKeys = Set<String>()
         for (idx, cb) in checkboxes.enumerated() {
-            let tid = "T\(idx + 1)"
-            if let match = oldByTitle[cb.title.lowercased()]?.first(where: { !usedIds.contains($0.id) }) {
-                usedIds.insert(match.id)
+            let tid = cb.hierarchicalId
+            if let match = oldByTitle[cb.title.lowercased()]?.first(where: { !usedKeys.contains("\($0.lineIndex)::\($0.id)") }) {
+                usedKeys.insert("\(match.lineIndex)::\(match.id)")
                 updatedTasks.append(PlanTask(
                     id: tid,
                     title: cb.title,
@@ -725,13 +775,31 @@ final class PlanStore {
                     estimatedMinutes: cb.estimatedMinutes
                 ))
             }
+            _ = idx
         }
         return updatedTasks
     }
 
-    // --- PLAN V2: SINGLE-FRAME CHECK / UNCHECK / GROUP / BATCH TASKS ---
+    // --- PLAN V3: HIERARCHICAL TREE (1 -> 1.1 -> 1.1.1) & TOKEN-MINIMAL TASK OPS ---
 
-    private func resolveTaskIndices(in checkboxes: [ParsedCheckboxLine], rawRefs: String) -> [Int] {
+    private func subtreeRange(in checkboxes: [ParsedCheckboxLine], for index: Int) -> ClosedRange<Int> {
+        guard index >= 0 && index < checkboxes.count else { return 0...0 }
+        let baseIndent = checkboxes[index].indentLevel
+        var end = index
+        var j = index + 1
+        while j < checkboxes.count && checkboxes[j].indentLevel > baseIndent {
+            end = j
+            j += 1
+        }
+        return index...end
+    }
+
+    private func isLeafCheckbox(in checkboxes: [ParsedCheckboxLine], at index: Int) -> Bool {
+        guard index >= 0 && index < checkboxes.count else { return true }
+        return index + 1 >= checkboxes.count || checkboxes[index + 1].indentLevel <= checkboxes[index].indentLevel
+    }
+
+    private func resolveTaskIndices(in checkboxes: [ParsedCheckboxLine], rawRefs: String, includeSubtrees: Bool = false) -> [Int] {
         let clean = rawRefs.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return [] }
         let lowClean = clean.lowercased()
@@ -749,6 +817,26 @@ final class PlanStore {
             if ["all", "*", "tous"].contains(low) {
                 return Array(checkboxes.indices)
             }
+            if low == "leaves" || low == "feuilles" {
+                for i in checkboxes.indices where isLeafCheckbox(in: checkboxes, at: i) {
+                    hitSet.insert(i)
+                }
+                continue
+            }
+            if low == "timed" {
+                for i in checkboxes.indices where !checkboxes[i].done && checkboxes[i].estimatedMinutes > 0 {
+                    hitSet.insert(i)
+                }
+                continue
+            }
+            if low == "next" || low == "suivant" {
+                if let firstLeaf = checkboxes.indices.first(where: { !checkboxes[$0].done && isLeafCheckbox(in: checkboxes, at: $0) }) {
+                    hitSet.insert(firstLeaf)
+                } else if let firstAny = checkboxes.indices.first(where: { !checkboxes[$0].done }) {
+                    hitSet.insert(firstAny)
+                }
+                continue
+            }
             if low.hasPrefix("group:") || low.hasPrefix("groupe:") {
                 let g = String(tok.dropFirst(tok.firstIndex(of: ":")!.utf16Offset(in: tok) + 1))
                     .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -759,29 +847,84 @@ final class PlanStore {
                 }
                 continue
             }
-            if tok.contains("..") {
-                let rp = tok.components(separatedBy: "..").map {
-                    $0.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: "T", with: "")
+            // Subtree wildcard: 1.* or 1.1.*
+            if low.hasSuffix(".*") {
+                let baseId = String(tok.dropLast(2)).trimmingCharacters(in: .whitespaces)
+                if let idx = checkboxes.firstIndex(where: { $0.hierarchicalId == baseId }) {
+                    for k in subtreeRange(in: checkboxes, for: idx) { hitSet.insert(k) }
+                    continue
                 }
-                if rp.count == 2, let a = Int(rp[0]), let b = Int(rp[1]) {
-                    let lo = max(1, min(a, b))
-                    let hi = min(checkboxes.count, max(a, b))
-                    if lo <= hi {
-                        for n in lo...hi { hitSet.insert(n - 1) }
+            }
+            // Range: 1.1..1.4, 1..3, or legacy T1..T5
+            if tok.contains("..") {
+                let rp = tok.components(separatedBy: "..").map { $0.trimmingCharacters(in: .whitespaces) }
+                if rp.count == 2 {
+                    let aUp = rp[0].uppercased()
+                    let bUp = rp[1].uppercased()
+                    if (aUp.hasPrefix("T") || bUp.hasPrefix("T")),
+                       let a = Int(aUp.replacingOccurrences(of: "T", with: "")),
+                       let b = Int(bUp.replacingOccurrences(of: "T", with: "")) {
+                        let lo = max(1, min(a, b))
+                        let hi = min(checkboxes.count, max(a, b))
+                        if lo <= hi {
+                            for n in lo...hi {
+                                if includeSubtrees {
+                                    for k in subtreeRange(in: checkboxes, for: n - 1) { hitSet.insert(k) }
+                                } else {
+                                    hitSet.insert(n - 1)
+                                }
+                            }
+                        }
+                        continue
+                    }
+                    if let idxA = checkboxes.firstIndex(where: { $0.hierarchicalId == rp[0] }),
+                       let idxB = checkboxes.firstIndex(where: { $0.hierarchicalId == rp[1] }) {
+                        let lo = min(idxA, idxB)
+                        let hiBase = max(idxA, idxB)
+                        let hi = includeSubtrees ? subtreeRange(in: checkboxes, for: hiBase).upperBound : hiBase
+                        for k in lo...hi { hitSet.insert(k) }
+                        continue
+                    }
+                }
+            }
+            // Exact hierarchical ID (e.g. 1, 1.1, 1.1.1)
+            let cleanId = tok.trimmingCharacters(in: CharacterSet(charactersIn: "`"))
+            if let hierIdx = checkboxes.firstIndex(where: { $0.hierarchicalId == cleanId }) {
+                if includeSubtrees {
+                    for k in subtreeRange(in: checkboxes, for: hierIdx) { hitSet.insert(k) }
+                } else {
+                    hitSet.insert(hierIdx)
+                }
+                continue
+            }
+            // Legacy T1..TN fallback
+            if let rx = try? NSRegularExpression(pattern: #"^T(\d+)$"#, options: .caseInsensitive),
+               let m = rx.firstMatch(in: cleanId, range: NSRange(location: 0, length: (cleanId as NSString).length)) {
+                let numStr = (cleanId as NSString).substring(with: m.range(at: 1))
+                if let n = Int(numStr), n >= 1 && n <= checkboxes.count {
+                    if includeSubtrees {
+                        for k in subtreeRange(in: checkboxes, for: n - 1) { hitSet.insert(k) }
+                    } else {
+                        hitSet.insert(n - 1)
                     }
                     continue
                 }
             }
-            if let rx = try? NSRegularExpression(pattern: #"^T?(\d+)$"#, options: .caseInsensitive),
-               let m = rx.firstMatch(in: tok, range: NSRange(location: 0, length: (tok as NSString).length)) {
-                let numStr = (tok as NSString).substring(with: m.range(at: 1))
-                if let n = Int(numStr), n >= 1 && n <= checkboxes.count {
+            // Bare integer fallback if no hierarchical ID matched (e.g. flat index)
+            if let n = Int(cleanId), n >= 1 && n <= checkboxes.count {
+                if includeSubtrees {
+                    for k in subtreeRange(in: checkboxes, for: n - 1) { hitSet.insert(k) }
+                } else {
                     hitSet.insert(n - 1)
-                    continue
                 }
+                continue
             }
             for (i, cb) in checkboxes.enumerated() where cb.title.lowercased().contains(low) {
-                hitSet.insert(i)
+                if includeSubtrees {
+                    for k in subtreeRange(in: checkboxes, for: i) { hitSet.insert(k) }
+                } else {
+                    hitSet.insert(i)
+                }
             }
         }
         return hitSet.sorted()
@@ -792,6 +935,68 @@ final class PlanStore {
         let durPart = estimatedMinutes > 0 ? " ~\(format_plan_duration_label(estimatedMinutes))" : ""
         let notePart = note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : " - *\(note.trimmingCharacters(in: .whitespacesAndNewlines))*"
         return "\(p)[\(done ? "x" : " ")] \(title.trimmingCharacters(in: .whitespacesAndNewlines))\(durPart)\(notePart)"
+    }
+
+    private func renderIndentedCheckboxLine(indentLevel: Int, done: Bool, title: String, estimatedMinutes: Int = 0, note: String) -> String {
+        let indentPrefix = plan_indent_tabs(indentLevel) + "- "
+        return renderCheckboxLine(prefix: indentPrefix, done: done, title: title, estimatedMinutes: estimatedMinutes, note: note)
+    }
+
+    private func parseInlineTaskSpec(_ rawSpec: String, fallbackNote: String = "") -> (done: Bool, title: String, estimatedMinutes: Int, note: String) {
+        var working = rawSpec.trimmingCharacters(in: .whitespacesAndNewlines)
+        var isDone = false
+        if working.lowercased().hasPrefix("- [x] ") || working.lowercased().hasPrefix("[x] ") {
+            isDone = true
+            working = working.replacingOccurrences(of: #"^(?:-\s*)?\[[xX]\]\s*"#, with: "", options: .regularExpression)
+        } else if working.hasPrefix("- [ ] ") || working.hasPrefix("[ ] ") {
+            working = working.replacingOccurrences(of: #"^(?:-\s*)?\[\s?\]\s*"#, with: "", options: .regularExpression)
+        } else if working.hasPrefix("- ") {
+            working = String(working.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+        }
+        let durInfo = extract_plan_duration_from_title(working)
+        let title = durInfo.clean_title.isEmpty ? working : durInfo.clean_title
+        return (isDone, title, durInfo.estimated_minutes, fallbackNote.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func syncParentStates(lines: inout [String], modifiedLineIndices: Set<Int>) -> Int {
+        guard !modifiedLineIndices.isEmpty else { return 0 }
+        var extraChanges = 0
+        let cbs = parsePlanCheckboxLines(from: lines.joined(separator: "\n"))
+        // Find all ancestor indices of any modified line, then process bottom-up
+        var ancestorIndices = Set<Int>()
+        for (i, cb) in cbs.enumerated() {
+            if modifiedLineIndices.contains(cb.lineIndex) {
+                var curIndent = cb.indentLevel
+                var p = i - 1
+                while p >= 0 {
+                    if cbs[p].indentLevel < curIndent {
+                        ancestorIndices.insert(p)
+                        curIndent = cbs[p].indentLevel
+                    }
+                    p -= 1
+                }
+            }
+        }
+        for pIdx in ancestorIndices.sorted(by: >) {
+            let refreshed = parsePlanCheckboxLines(from: lines.joined(separator: "\n"))
+            guard pIdx < refreshed.count else { continue }
+            let parent = refreshed[pIdx]
+            let sub = subtreeRange(in: refreshed, for: pIdx)
+            let childRange = sub.filter { $0 != pIdx }
+            guard !childRange.isEmpty else { continue }
+            let allChildrenDone = childRange.allSatisfy { refreshed[$0].done }
+            if parent.done != allChildrenDone {
+                lines[parent.lineIndex] = renderCheckboxLine(
+                    prefix: parent.prefix,
+                    done: allChildrenDone,
+                    title: parent.title,
+                    estimatedMinutes: parent.estimatedMinutes,
+                    note: parent.note
+                )
+                extraChanges += 1
+            }
+        }
+        return extraChanges
     }
 
     private func findGroupHeadingIndex(in lines: [String], groupName: String) -> Int? {
@@ -852,7 +1057,60 @@ final class PlanStore {
         }
     }
 
-    func setTasksState(projectPath: String, titleQuery: String, rawRefs: String, done: Bool, byAI: String) -> (ok: Bool, title: String, detail: String, changes: [ActionChangeItem]) {
+    func setTasksState(projectPath: String, titleQuery: String, rawRefs: String, done: Bool, cascade: Bool = false, note: String? = nil, byAI: String) -> (ok: Bool, title: String, detail: String, changes: [ActionChangeItem]) {
+        let now = Date()
+        var result: (Bool, String, String, [ActionChangeItem]) = (false, titleQuery, "plan not found", [])
+        queue.sync {
+            guard let idx = findPlanIndexLocked(projectPath: projectPath, query: titleQuery) else {
+                let label = titleQuery.isEmpty ? "active plan" : titleQuery
+                result = (false, label, "plan not found: '\(label)'", [])
+                return
+            }
+            let plan = _plans[idx]
+            let checkboxes = parsePlanCheckboxLines(from: plan.content)
+            let matches = resolveTaskIndices(in: checkboxes, rawRefs: rawRefs, includeSubtrees: cascade)
+            guard !matches.isEmpty else {
+                result = (false, plan.title, "no tasks matched '\(rawRefs)'", [])
+                return
+            }
+            var lines = plan.content.components(separatedBy: "\n")
+            var beforeSnips: [String] = []
+            var afterSnips: [String] = []
+            var changed = 0
+            var touchedLines = Set<Int>()
+            for ti in matches {
+                let cb = checkboxes[ti]
+                let resolvedNote = note ?? cb.note
+                if cb.done == done && resolvedNote == cb.note { continue }
+                let oldLine = lines[cb.lineIndex]
+                let newLine = renderCheckboxLine(prefix: cb.prefix, done: done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: resolvedNote)
+                lines[cb.lineIndex] = newLine
+                beforeSnips.append("\(cb.hierarchicalId): \(oldLine)")
+                afterSnips.append("\(cb.hierarchicalId): \(newLine)")
+                touchedLines.insert(cb.lineIndex)
+                changed += 1
+            }
+            changed += syncParentStates(lines: &lines, modifiedLineIndices: touchedLines)
+            let finalContent = lines.joined(separator: "\n")
+            _plans[idx].content = finalContent
+            _plans[idx].tasks = syncTasksFromContent(finalContent, existing: plan.tasks, now: now, defaultAI: byAI)
+            if !byAI.isEmpty { _plans[idx].authorAI = byAI }
+            _plans[idx].updatedAt = now
+            writePlanFileLocked(_plans[idx])
+            invalidateProjectCacheLocked(projectPath: projectPath)
+            _selectedByProject[projectPath] = plan.relPath
+            saveStateLocked()
+            let doneNow = _plans[idx].doneCount
+            let totalNow = _plans[idx].tasks.count
+            let detail = "\(done ? "checked" : "unchecked") \(changed) (\(matches.count) matched) · \(doneNow)/\(totalNow)"
+            let change = ActionChangeItem(label: detail, before: clipSnippet(beforeSnips.joined(separator: "\n")), after: clipSnippet(afterSnips.joined(separator: "\n")))
+            result = (true, plan.title, detail, changed > 0 ? [change] : [])
+        }
+        if result.0 { notifyChange() }
+        return result
+    }
+
+    func toggleTasksState(projectPath: String, titleQuery: String, rawRefs: String, byAI: String) -> (ok: Bool, title: String, detail: String, changes: [ActionChangeItem]) {
         let now = Date()
         var result: (Bool, String, String, [ActionChangeItem]) = (false, titleQuery, "plan not found", [])
         queue.sync {
@@ -871,17 +1129,17 @@ final class PlanStore {
             var lines = plan.content.components(separatedBy: "\n")
             var beforeSnips: [String] = []
             var afterSnips: [String] = []
-            var changed = 0
+            var touchedLines = Set<Int>()
             for ti in matches {
                 let cb = checkboxes[ti]
-                if cb.done == done { continue }
                 let oldLine = lines[cb.lineIndex]
-                let newLine = renderCheckboxLine(prefix: cb.prefix, done: done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
+                let newLine = renderCheckboxLine(prefix: cb.prefix, done: !cb.done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                 lines[cb.lineIndex] = newLine
-                beforeSnips.append("T\(ti + 1): \(oldLine)")
-                afterSnips.append("T\(ti + 1): \(newLine)")
-                changed += 1
+                beforeSnips.append("\(cb.hierarchicalId): \(oldLine)")
+                afterSnips.append("\(cb.hierarchicalId): \(newLine)")
+                touchedLines.insert(cb.lineIndex)
             }
+            _ = syncParentStates(lines: &lines, modifiedLineIndices: touchedLines)
             let finalContent = lines.joined(separator: "\n")
             _plans[idx].content = finalContent
             _plans[idx].tasks = syncTasksFromContent(finalContent, existing: plan.tasks, now: now, defaultAI: byAI)
@@ -891,14 +1149,122 @@ final class PlanStore {
             invalidateProjectCacheLocked(projectPath: projectPath)
             _selectedByProject[projectPath] = plan.relPath
             saveStateLocked()
-            let doneNow = _plans[idx].doneCount
-            let totalNow = _plans[idx].tasks.count
-            let detail = "\(done ? "checked" : "unchecked") \(changed) (\(matches.count) matched) · \(doneNow)/\(totalNow)"
+            let detail = "toggled \(matches.count) · \(_plans[idx].doneCount)/\(_plans[idx].tasks.count)"
             let change = ActionChangeItem(label: detail, before: clipSnippet(beforeSnips.joined(separator: "\n")), after: clipSnippet(afterSnips.joined(separator: "\n")))
-            result = (true, plan.title, detail, changed > 0 ? [change] : [])
+            result = (true, plan.title, detail, [change])
         }
         if result.0 { notifyChange() }
         return result
+    }
+
+    func addTaskQuick(projectPath: String, titleQuery: String, targetSpec: String, taskText: String, note: String = "", byAI: String) -> (ok: Bool, title: String, detail: String, changes: [ActionChangeItem]) {
+        let cleanTarget = targetSpec.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTask = taskText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTask.isEmpty else {
+            return (false, titleQuery, "task title is required", [])
+        }
+        let opLine: String
+        let lowT = cleanTarget.lowercased()
+        let notePart = note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : " | \(note)"
+        if cleanTarget.isEmpty {
+            opLine = "add: \(cleanTask)\(notePart)"
+        } else if lowT.hasPrefix("group:") || lowT.hasPrefix("groupe:") {
+            let gName = String(cleanTarget.dropFirst(cleanTarget.firstIndex(of: ":")!.utf16Offset(in: cleanTarget) + 1)).trimmingCharacters(in: .whitespaces)
+            opLine = "group: \(gName)\nadd: \(cleanTask)\(notePart)"
+        } else {
+            opLine = "sub: \(cleanTarget) | \(cleanTask)\(notePart)"
+        }
+        return applyTaskOps(projectPath: projectPath, titleQuery: titleQuery, body: opLine, byAI: byAI)
+    }
+
+    func nextTasksPayload(projectPath: String, titleQuery: String, count: Int = 5) -> (ok: Bool, title: String, payload: String, error: String) {
+        let matches = matchingPlans(projectPath: projectPath, query: titleQuery)
+        guard let plan = matches.first else {
+            return (false, titleQuery, "", titleQuery.isEmpty ? "no active plan found" : "no plan matched '\(titleQuery)'")
+        }
+        let limit = max(1, min(20, count))
+        var nextLeaves: [PlanTask] = []
+        for idx in plan.tasks.indices {
+            if !plan.tasks[idx].done && plan.isLeafTask(at: idx) {
+                nextLeaves.append(plan.tasks[idx])
+                if nextLeaves.count >= limit { break }
+            }
+        }
+        let remStr = plan.remainingMinutes > 0 ? " · ~\(format_plan_duration_label(plan.remainingMinutes)) left" : ""
+        var lines: [String] = [
+            "# NEXT STEPS: \(plan.title) (\(plan.doneCount)/\(plan.tasks.count) done\(remStr))",
+            "Source: dump-src",
+            ""
+        ]
+        if nextLeaves.isEmpty {
+            lines.append("All steps in this plan are completed! 🎉")
+        } else {
+            for t in nextLeaves {
+                let dur = t.estimatedMinutes > 0 ? " `~\(format_plan_duration_label(t.estimatedMinutes))`" : ""
+                let grp = t.group.isEmpty ? "" : " *[\(t.group)]*"
+                let note = t.note.isEmpty ? "" : " — \(t.note)"
+                lines.append("- `\(t.id)` [ ] \(t.title)\(dur)\(grp)\(note)")
+            }
+            lines.append("")
+            lines.append("> Check off with `## @@plan-check: \(plan.title) | \(nextLeaves[0].id)` or start timer with `## @@plan-timer: \(plan.title) | \(nextLeaves[0].id)`.")
+        }
+        return (true, plan.title, lines.joined(separator: "\n"), "")
+    }
+
+    func timeReportPayload(projectPath: String, titleQuery: String) -> (ok: Bool, title: String, payload: String, error: String) {
+        let matches = matchingPlans(projectPath: projectPath, query: titleQuery)
+        guard let plan = matches.first else {
+            return (false, titleQuery, "", titleQuery.isEmpty ? "no active plan found" : "no plan matched '\(titleQuery)'")
+        }
+        var groupOrder: [String] = []
+        var groupStats: [String: (remMin: Int, totalMin: Int, openCount: Int, unestimated: Int)] = [:]
+        var totalRem = 0
+        var totalEst = 0
+        var openLeaves = 0
+        var unestimatedOpen = 0
+
+        for idx in plan.tasks.indices {
+            guard plan.isLeafTask(at: idx) else { continue }
+            let t = plan.tasks[idx]
+            let g = t.group.isEmpty ? "General" : t.group
+            if groupStats[g] == nil { groupOrder.append(g) }
+            var st = groupStats[g] ?? (0, 0, 0, 0)
+            let est = max(0, t.estimatedMinutes)
+            st.totalMin += est
+            totalEst += est
+            if !t.done {
+                st.remMin += est
+                st.openCount += 1
+                totalRem += est
+                openLeaves += 1
+                if est == 0 {
+                    st.unestimated += 1
+                    unestimatedOpen += 1
+                }
+            }
+            groupStats[g] = st
+        }
+
+        var lines: [String] = [
+            "# PLAN TIME REPORT: \(plan.title)",
+            "Source: dump-src",
+            "",
+            "- **Progress:** \(plan.doneCount)/\(plan.tasks.count) steps done · **\(openLeaves)** actionable leaf step(s) open",
+            "- **Remaining Estimated:** ~\(totalRem > 0 ? format_plan_duration_label(totalRem) : "0m") (of ~\(totalEst > 0 ? format_plan_duration_label(totalEst) : "0m") total)",
+            "- **Unestimated Open Leaves:** \(unestimatedOpen)",
+            ""
+        ]
+        if !groupOrder.isEmpty {
+            lines.append("| Group | Open | Remaining | Total | Unestimated |")
+            lines.append("| :--- | ---: | ---: | ---: | ---: |")
+            for g in groupOrder {
+                let st = groupStats[g] ?? (0, 0, 0, 0)
+                let remLabel = st.remMin > 0 ? "~\(format_plan_duration_label(st.remMin))" : "0m"
+                let totLabel = st.totalMin > 0 ? "~\(format_plan_duration_label(st.totalMin))" : "0m"
+                lines.append("| \(g) | \(st.openCount) | \(remLabel) | \(totLabel) | \(st.unestimated) |")
+            }
+        }
+        return (true, plan.title, lines.joined(separator: "\n"), "")
     }
 
     func addTaskGroup(projectPath: String, titleQuery: String, groupName: String, body: String, byAI: String) -> (ok: Bool, title: String, detail: String, changes: [ActionChangeItem]) {
@@ -998,11 +1364,10 @@ final class PlanStore {
                 }
 
                 guard let colon = raw.firstIndex(of: ":") else {
-                    // Bare "- [ ] ..." or "- ..." adds to current group
-                    let stripped = raw.replacingOccurrences(of: #"^(?:[-*+]|\d+[.)])\s*"#, with: "", options: .regularExpression)
-                    let lineToAdd = stripped.hasPrefix("[x]") || stripped.hasPrefix("[X]") || stripped.hasPrefix("[ ]") ? "- \(stripped)" : "- [ ] \(stripped)"
+                    let spec = parseInlineTaskSpec(raw)
+                    let lineToAdd = renderIndentedCheckboxLine(indentLevel: 0, done: spec.done, title: spec.title, estimatedMinutes: spec.estimatedMinutes, note: spec.note)
                     insertLinesInGroup(&lines, groupName: currentGroup, newLines: [lineToAdd])
-                    logLines.append("+ \(lineToAdd)")
+                    logLines.append("+ \(spec.title)")
                     applied += 1
                     continue
                 }
@@ -1012,32 +1377,76 @@ final class PlanStore {
 
                 switch verb {
                 case "done", "check", "tick", "cocher":
-                    let hits = resolveTaskIndices(in: cbs, rawRefs: arg)
+                    let parts = arg.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+                    let refSpec = parts.first ?? arg
+                    let customNote: String? = parts.count >= 2 ? parts[1] : nil
+                    let hits = resolveTaskIndices(in: cbs, rawRefs: refSpec)
                     if hits.isEmpty { errs.append("no match for \(verb): \(arg)"); continue }
+                    var touched = Set<Int>()
+                    for ti in hits {
+                        let cb = cbs[ti]
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: true, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: customNote ?? cb.note)
+                        touched.insert(cb.lineIndex)
+                        applied += 1
+                    }
+                    _ = syncParentStates(lines: &lines, modifiedLineIndices: touched)
+                    logLines.append("✓ \(refSpec) (\(hits.count))")
+
+                case "todo", "uncheck", "untick", "decocher":
+                    let parts = arg.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+                    let refSpec = parts.first ?? arg
+                    let customNote: String? = parts.count >= 2 ? parts[1] : nil
+                    let hits = resolveTaskIndices(in: cbs, rawRefs: refSpec)
+                    if hits.isEmpty { errs.append("no match for \(verb): \(arg)"); continue }
+                    var touched = Set<Int>()
+                    for ti in hits {
+                        let cb = cbs[ti]
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: false, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: customNote ?? cb.note)
+                        touched.insert(cb.lineIndex)
+                        applied += 1
+                    }
+                    _ = syncParentStates(lines: &lines, modifiedLineIndices: touched)
+                    logLines.append("○ \(refSpec) (\(hits.count))")
+
+                case "done-tree", "check-tree":
+                    let hits = resolveTaskIndices(in: cbs, rawRefs: arg, includeSubtrees: true)
+                    if hits.isEmpty { errs.append("no match for \(verb): \(arg)"); continue }
+                    var touched = Set<Int>()
                     for ti in hits {
                         let cb = cbs[ti]
                         lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: true, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
+                        touched.insert(cb.lineIndex)
                         applied += 1
                     }
-                    logLines.append("✓ \(arg) (\(hits.count))")
-                case "todo", "uncheck", "untick", "decocher":
-                    let hits = resolveTaskIndices(in: cbs, rawRefs: arg)
+                    _ = syncParentStates(lines: &lines, modifiedLineIndices: touched)
+                    logLines.append("✓* \(arg) (\(hits.count))")
+
+                case "todo-tree", "uncheck-tree":
+                    let hits = resolveTaskIndices(in: cbs, rawRefs: arg, includeSubtrees: true)
                     if hits.isEmpty { errs.append("no match for \(verb): \(arg)"); continue }
+                    var touched = Set<Int>()
                     for ti in hits {
                         let cb = cbs[ti]
                         lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: false, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
+                        touched.insert(cb.lineIndex)
                         applied += 1
                     }
-                    logLines.append("○ \(arg) (\(hits.count))")
+                    _ = syncParentStates(lines: &lines, modifiedLineIndices: touched)
+                    logLines.append("○* \(arg) (\(hits.count))")
+
                 case "toggle":
                     let hits = resolveTaskIndices(in: cbs, rawRefs: arg)
                     if hits.isEmpty { errs.append("no match for toggle: \(arg)"); continue }
+                    var touched = Set<Int>()
                     for ti in hits {
                         let cb = cbs[ti]
                         lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: !cb.done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
+                        touched.insert(cb.lineIndex)
                         applied += 1
                     }
+                    _ = syncParentStates(lines: &lines, modifiedLineIndices: touched)
                     logLines.append("⇄ \(arg) (\(hits.count))")
+
                 case "done-group":
                     let hits = resolveTaskIndices(in: cbs, rawRefs: "group:\(arg)")
                     if hits.isEmpty { errs.append("no tasks in group '\(arg)'"); continue }
@@ -1047,6 +1456,7 @@ final class PlanStore {
                         applied += 1
                     }
                     logLines.append("✓ group:\(arg) (\(hits.count))")
+
                 case "todo-group":
                     let hits = resolveTaskIndices(in: cbs, rawRefs: "group:\(arg)")
                     if hits.isEmpty { errs.append("no tasks in group '\(arg)'"); continue }
@@ -1056,6 +1466,7 @@ final class PlanStore {
                         applied += 1
                     }
                     logLines.append("○ group:\(arg) (\(hits.count))")
+
                 case "group", "groupe", "section":
                     currentGroup = arg
                     if !arg.isEmpty && findGroupHeadingIndex(in: lines, groupName: arg) == nil {
@@ -1063,17 +1474,133 @@ final class PlanStore {
                         lines.append("### \(arg)")
                     }
                     logLines.append("# group: \(arg)")
+
                 case "add", "ajouter":
                     let parts = arg.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-                    var tRaw = parts.first ?? ""
-                    let note = parts.count >= 2 ? parts[1] : ""
-                    var isDone = false
-                    if tRaw.lowercased().hasPrefix("[x] ") { isDone = true; tRaw = String(tRaw.dropFirst(4)) }
-                    else if tRaw.hasPrefix("[ ] ") { tRaw = String(tRaw.dropFirst(4)) }
-                    let lineToAdd = renderCheckboxLine(prefix: "- ", done: isDone, title: tRaw, note: note)
+                    let spec = parseInlineTaskSpec(parts.first ?? "", fallbackNote: parts.count >= 2 ? parts[1] : "")
+                    guard !spec.title.isEmpty else { errs.append("add needs a task title"); continue }
+                    let lineToAdd = renderIndentedCheckboxLine(indentLevel: 0, done: spec.done, title: spec.title, estimatedMinutes: spec.estimatedMinutes, note: spec.note)
                     insertLinesInGroup(&lines, groupName: currentGroup, newLines: [lineToAdd])
-                    logLines.append("+ \(tRaw)")
+                    logLines.append("+ \(spec.title)")
                     applied += 1
+
+                case "sub", "child", "under", "sous":
+                    let parts = arg.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+                    guard parts.count >= 2 else { errs.append("\(verb) needs `<parent_ref> | <title> [| note]`"); continue }
+                    let hits = resolveTaskIndices(in: cbs, rawRefs: parts[0])
+                    guard let pIdx = hits.first else { errs.append("no parent matched '\(parts[0])'"); continue }
+                    let parent = cbs[pIdx]
+                    let childIndent = min(5, parent.indentLevel + 1)
+                    let subRange = subtreeRange(in: cbs, for: pIdx)
+                    let insertAfterLine = cbs[subRange.upperBound].lineIndex
+                    let spec = parseInlineTaskSpec(parts[1], fallbackNote: parts.count >= 3 ? parts[2] : "")
+                    guard !spec.title.isEmpty else { errs.append("\(verb) needs a child title"); continue }
+                    let newLine = renderIndentedCheckboxLine(indentLevel: childIndent, done: spec.done, title: spec.title, estimatedMinutes: spec.estimatedMinutes, note: spec.note)
+                    lines.insert(newLine, at: insertAfterLine + 1)
+                    if !spec.done && parent.done {
+                        lines[parent.lineIndex] = renderCheckboxLine(prefix: parent.prefix, done: false, title: parent.title, estimatedMinutes: parent.estimatedMinutes, note: parent.note)
+                    }
+                    logLines.append("↳ under \(parent.hierarchicalId): \(spec.title)")
+                    applied += 1
+
+                case "after", "apres", "before", "avant":
+                    let parts = arg.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+                    guard parts.count >= 2 else { errs.append("\(verb) needs `<ref> | <title> [| note]`"); continue }
+                    let hits = resolveTaskIndices(in: cbs, rawRefs: parts[0])
+                    guard let anchorIdx = hits.first else { errs.append("no anchor matched '\(parts[0])'"); continue }
+                    let anchorCb = cbs[anchorIdx]
+                    let spec = parseInlineTaskSpec(parts[1], fallbackNote: parts.count >= 3 ? parts[2] : "")
+                    guard !spec.title.isEmpty else { errs.append("\(verb) needs a task title"); continue }
+                    let newLine = renderIndentedCheckboxLine(indentLevel: anchorCb.indentLevel, done: spec.done, title: spec.title, estimatedMinutes: spec.estimatedMinutes, note: spec.note)
+                    let isBefore = (verb == "before" || verb == "avant")
+                    let insertPos = isBefore ? anchorCb.lineIndex : (cbs[subtreeRange(in: cbs, for: anchorIdx).upperBound].lineIndex + 1)
+                    lines.insert(newLine, at: insertPos)
+                    logLines.append("\(isBefore ? "↑" : "↓") \(anchorCb.hierarchicalId): \(spec.title)")
+                    applied += 1
+
+                case "indent", "outdent":
+                    let hits = resolveTaskIndices(in: cbs, rawRefs: arg)
+                    guard let targetIdx = hits.first else { errs.append("no match for \(verb): \(arg)"); continue }
+                    let delta = (verb == "indent") ? 1 : -1
+                    let range = subtreeRange(in: cbs, for: targetIdx)
+                    for k in range {
+                        let cb = cbs[k]
+                        let nextLevel = max(0, min(5, cb.indentLevel + delta))
+                        lines[cb.lineIndex] = renderIndentedCheckboxLine(indentLevel: nextLevel, done: cb.done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
+                        applied += 1
+                    }
+                    logLines.append("\(verb) \(cbs[targetIdx].hierarchicalId) (\(range.count))")
+
+                case "move", "deplacer":
+                    let arrowParts = arg.components(separatedBy: "->").map { $0.trimmingCharacters(in: .whitespaces) }
+                    guard arrowParts.count == 2 else { errs.append("move needs `<ref> -> <parent_ref|group:Name>`"); continue }
+                    let srcHits = resolveTaskIndices(in: cbs, rawRefs: arrowParts[0])
+                    guard let srcIdx = srcHits.first else { errs.append("no source matched '\(arrowParts[0])'"); continue }
+                    let srcRange = subtreeRange(in: cbs, for: srcIdx)
+                    let srcBaseIndent = cbs[srcIdx].indentLevel
+                    let movingItems = srcRange.map { cbs[$0] }
+                    let dstRaw = arrowParts[1]
+                    let dstLow = dstRaw.lowercased()
+
+                    if dstLow.hasPrefix("group:") || dstLow.hasPrefix("groupe:") {
+                        let gName = String(dstRaw.dropFirst(dstRaw.firstIndex(of: ":")!.utf16Offset(in: dstRaw) + 1)).trimmingCharacters(in: .whitespaces)
+                        for cb in movingItems.reversed() { lines.remove(at: cb.lineIndex) }
+                        let renderedMoved = movingItems.map { cb in
+                            let nextLevel = max(0, cb.indentLevel - srcBaseIndent)
+                            return renderIndentedCheckboxLine(indentLevel: nextLevel, done: cb.done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
+                        }
+                        insertLinesInGroup(&lines, groupName: gName, newLines: renderedMoved)
+                        logLines.append("move \(cbs[srcIdx].hierarchicalId) -> group:\(gName)")
+                        applied += movingItems.count
+                    } else {
+                        let dstHits = resolveTaskIndices(in: cbs, rawRefs: dstRaw)
+                        guard let dstIdx = dstHits.first, !srcRange.contains(dstIdx) else {
+                            errs.append("invalid move destination '\(dstRaw)'")
+                            continue
+                        }
+                        let dstParent = cbs[dstIdx]
+                        let dstSub = subtreeRange(in: cbs, for: dstIdx)
+                        let dstLineCount = dstSub.upperBound
+                        let insertAfterOriginalLine = cbs[dstLineCount].lineIndex
+                        let removedBeforeTarget = movingItems.filter { $0.lineIndex <= insertAfterOriginalLine }.count
+                        for cb in movingItems.reversed() { lines.remove(at: cb.lineIndex) }
+                        let adjustedInsertPos = max(0, min(lines.count, insertAfterOriginalLine + 1 - removedBeforeTarget))
+                        let newBaseIndent = min(5, dstParent.indentLevel + 1)
+                        let renderedMoved = movingItems.map { cb in
+                            let rel = max(0, cb.indentLevel - srcBaseIndent)
+                            return renderIndentedCheckboxLine(indentLevel: min(5, newBaseIndent + rel), done: cb.done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
+                        }
+                        lines.insert(contentsOf: renderedMoved, at: adjustedInsertPos)
+                        logLines.append("move \(cbs[srcIdx].hierarchicalId) -> \(dstParent.hierarchicalId)")
+                        applied += movingItems.count
+                    }
+
+                case "time", "est", "duration", "duree":
+                    let parts = arg.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+                    guard parts.count >= 2 else { errs.append("\(verb) needs `<ref> | <45m|+15m|-10m|0>`"); continue }
+                    let hits = resolveTaskIndices(in: cbs, rawRefs: parts[0])
+                    if hits.isEmpty { errs.append("no match for \(verb): \(parts[0])"); continue }
+                    let rawDur = parts[1].trimmingCharacters(in: .whitespaces).lowercased()
+                    for ti in hits {
+                        let cb = cbs[ti]
+                        let nextMins: Int
+                        if rawDur == "0" || rawDur == "clear" || rawDur == "none" {
+                            nextMins = 0
+                        } else if rawDur.hasPrefix("+"), let delta = parse_plan_duration_minutes(String(rawDur.dropFirst())) {
+                            nextMins = max(0, cb.estimatedMinutes + delta)
+                        } else if rawDur.hasPrefix("-"), let delta = parse_plan_duration_minutes(String(rawDur.dropFirst())) {
+                            nextMins = max(0, cb.estimatedMinutes - delta)
+                        } else if let absMins = parse_plan_duration_minutes(rawDur.replacingOccurrences(of: "~", with: "")) {
+                            nextMins = absMins
+                        } else {
+                            errs.append("invalid duration '\(parts[1])'")
+                            continue
+                        }
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: cb.done, title: cb.title, estimatedMinutes: nextMins, note: cb.note)
+                        applied += 1
+                    }
+                    logLines.append("⏱ \(parts[0]) -> \(parts[1])")
+
                 case "note":
                     let parts = arg.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
                     guard parts.count >= 2 else { errs.append("note needs `<ref> | <text>`"); continue }
@@ -1085,23 +1612,30 @@ final class PlanStore {
                         applied += 1
                     }
                     logLines.append("note \(parts[0])")
+
                 case "rename":
                     let parts = arg.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
                     guard parts.count >= 2 else { errs.append("rename needs `<ref> | <new title>`"); continue }
                     let hits = resolveTaskIndices(in: cbs, rawRefs: parts[0])
                     guard let ti = hits.first else { errs.append("no match for rename: \(parts[0])"); continue }
                     let cb = cbs[ti]
-                    lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: cb.done, title: parts[1], estimatedMinutes: cb.estimatedMinutes, note: cb.note)
-                    logLines.append("rename \(parts[0]) -> \(parts[1])")
+                    let durInfo = extract_plan_duration_from_title(parts[1])
+                    let finalTitle = durInfo.clean_title.isEmpty ? parts[1] : durInfo.clean_title
+                    let finalMins = durInfo.estimated_minutes > 0 ? durInfo.estimated_minutes : cb.estimatedMinutes
+                    lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: cb.done, title: finalTitle, estimatedMinutes: finalMins, note: cb.note)
+                    logLines.append("rename \(parts[0]) -> \(finalTitle)")
                     applied += 1
+
                 case "remove", "delete", "rm":
-                    let hits = resolveTaskIndices(in: cbs, rawRefs: arg)
+                    let hits = resolveTaskIndices(in: cbs, rawRefs: arg, includeSubtrees: arg.hasSuffix(".*"))
                     if hits.isEmpty { errs.append("no match for remove: \(arg)"); continue }
-                    for ti in hits.reversed() {
-                        lines.remove(at: cbs[ti].lineIndex)
+                    let uniqueLines = Array(Set(hits.map { cbs[$0].lineIndex })).sorted(by: >)
+                    for ln in uniqueLines {
+                        lines.remove(at: ln)
                         applied += 1
                     }
-                    logLines.append("- \(arg) (\(hits.count))")
+                    logLines.append("- \(arg) (\(uniqueLines.count))")
+
                 default:
                     errs.append("unknown op '\(verb)'")
                 }
@@ -1571,16 +2105,21 @@ final class PlanStore {
                 }.joined(separator: " · ")
                 lines.append(gSummary)
             }
-            for t in plan.tasks {
-                let indent_pad = String(repeating: "  ", count: max(0, t.indentLevel))
-                let dur_tag = t.estimatedMinutes > 0 ? " `~\(format_plan_duration_label(t.estimatedMinutes))`" : ""
+            for idx in plan.tasks.indices {
+                let t = plan.tasks[idx]
+                let indent_pad = plan_indent_tabs(t.indentLevel)
+                let childStats = plan.directChildStats(of: idx)
+                let childBadge = childStats.total > 0 ? " `(\(childStats.done)/\(childStats.total))`" : ""
+                let effMin = plan.effectiveRemainingMinutes(at: idx)
+                let durVal = t.estimatedMinutes > 0 ? t.estimatedMinutes : effMin
+                let dur_tag = durVal > 0 ? " `~\(format_plan_duration_label(durVal))`" : ""
                 let gTag = t.group.isEmpty ? "" : " *[\(t.group)]*"
                 let noteTag = t.note.isEmpty ? "" : " — \(t.note)"
-                lines.append("\(indent_pad)- `\(t.id)` [\(t.done ? "x" : " ")] \(t.title)\(dur_tag)\(gTag)\(noteTag)")
+                lines.append("\(indent_pad)- `\(t.id)` [\(t.done ? "x" : " ")] \(t.title)\(childBadge)\(dur_tag)\(gTag)\(noteTag)")
             }
             lines.append("")
         }
-        lines.append("> Plan v2/v3 actions: `## @@plan-check: \(plan.title) | T1, T3..T5` (or `group:<Name>`, `all`, title), `## @@plan-uncheck: \(plan.title) | <refs>`, `## @@plan-group: \(plan.title) | <Group>`, `## @@plan-tasks: \(plan.title)`, `## @@plan-schedule: \(plan.title) [| timed|refs] [| range]`, `## @@plan-remind: \(plan.title) [| refs] [| list]`, `## @@plan-sync: \(plan.title)`.")
+        lines.append("> Plan v3 actions (target hierarchical IDs `1`, `1.1`, `1.1.1`, `1.*`, `leaves`, `next`, `group:<Name>`, `all`): `## @@plan-check: \(plan.title) | 1.1, 1.2 [#cascade]`, `## @@plan-uncheck`, `## @@plan-toggle`, `## @@plan-add: \(plan.title) | <parent_id|group:Name> | <Task ~dur>`, `## @@plan-tasks: \(plan.title)` (`done:`, `todo:`, `toggle:`, `done-tree:`, `sub:`, `after:`, `before:`, `indent:`, `outdent:`, `move:`, `time:`, `note:`, `rename:`, `remove:`), `## @@plan-next`, `## @@plan-timer: \(plan.title) | <ref>`, `## @@plan-schedule`, `## @@plan-unschedule`, `## @@plan-remind`, `## @@plan-sync`, `## @@plan-time-report`.")
         lines.append("> Structural actions: `## @@plan: \(plan.title)` (create/update or `#append`), `## @@plan-replace: \(plan.title)`, `## @@plan-insert: \(plan.title) after <anchor>`, `## @@plan-move: \(plan.relPath) -> <new.md>`, `## @@plan-delete: \(plan.relPath)`, `## @@plan-tree`, `## @@plan-read`, `## @@plan-search: <query>`.")
         lines.append("> Visual blocks supported inside plans: ```` ```chart ```` JSON (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`), ```` ```mermaid ```` (`flowchart` with `subgraph`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`), `> [!NOTE]`/`[!TIP]`/`[!WARNING]`/`[!IDEA]` callouts, Markdown tables, and `- [ ]` checkboxes.")
         return lines.joined(separator: "\n")
