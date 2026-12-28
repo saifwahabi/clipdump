@@ -2,7 +2,7 @@ import Foundation
 
 enum PlanInsertAction: ClipDumpAction {
     static let kind = "plan-insert"
-    static let aliases = ["plan-add", "plan-inserer", "plan-ajouter"]
+    static let aliases = ["plan-inserer", "plan-ajouter", "goal-insert", "goal-inserer"]
     static let group = "plans"
     static let usage = "@@plan-insert: <Title> after|before <anchor>"
 

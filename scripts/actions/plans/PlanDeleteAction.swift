@@ -2,7 +2,7 @@ import Foundation
 
 enum PlanDeleteAction: ClipDumpAction {
     static let kind = "plan-delete"
-    static let aliases = ["plan-rm", "plan-remove", "plan-supprimer", "plan-effacer"]
+    static let aliases = ["plan-rm", "plan-remove", "plan-supprimer", "plan-effacer", "goal-delete", "goal-rm", "goal-remove"]
     static let group = "plans"
     static let usage = "@@plan-delete: <Title>"
 

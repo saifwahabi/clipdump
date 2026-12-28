@@ -2,7 +2,7 @@ import Foundation
 
 enum PlanTreeAction: ClipDumpAction {
     static let kind = "plan-tree"
-    static let aliases = ["plan-list", "plan-liste", "plans-tree", "plans-list", "plan-arbre"]
+    static let aliases = ["plan-list", "plan-liste", "plans-tree", "plans-list", "plan-arbre", "goal-tree", "goals-tree", "goal-list", "goals-list", "objectif-arbre"]
     static let group = "plans"
     static let isReadAction = true
     static let usage = "@@plan-tree[: <q>]"

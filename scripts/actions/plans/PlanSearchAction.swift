@@ -2,7 +2,7 @@ import Foundation
 
 enum PlanSearchAction: ClipDumpAction {
     static let kind = "plan-search"
-    static let aliases = ["plan-grep", "plan-find", "plan-chercher", "plan-rechercher"]
+    static let aliases = ["plan-grep", "plan-find", "plan-chercher", "plan-rechercher", "goal-search", "goal-find", "goal-grep", "objectif-chercher"]
     static let group = "plans"
     static let isReadAction = true
     static let usage = "@@plan-search: <pattern>"

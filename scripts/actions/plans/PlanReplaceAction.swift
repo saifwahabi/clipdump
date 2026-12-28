@@ -2,7 +2,7 @@ import Foundation
 
 enum PlanReplaceAction: ClipDumpAction {
     static let kind = "plan-replace"
-    static let aliases = ["plan-edit", "plan-change", "plan-update", "plan-remplacer", "plan-modifier", "plan-editer"]
+    static let aliases = ["plan-edit", "plan-change", "plan-update", "plan-remplacer", "plan-modifier", "plan-editer", "goal-replace", "goal-edit", "goal-change", "goal-update"]
     static let group = "plans"
     static let usage = "@@plan-replace: <Title>"
 

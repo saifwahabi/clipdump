@@ -2,7 +2,7 @@ import Foundation
 
 enum PlanReadAction: ClipDumpAction {
     static let kind = "plan-read"
-    static let aliases = ["plan-fetch", "plan-view", "plan-status", "plan-lire", "plan-voir"]
+    static let aliases = ["plan-fetch", "plan-view", "plan-status", "plan-lire", "plan-voir", "goal-read", "goal-view", "goal-status", "goal-fetch", "objectif-lire"]
     static let group = "plans"
     static let isReadAction = true
     static let usage = "@@plan-read[: <Title|all>]"

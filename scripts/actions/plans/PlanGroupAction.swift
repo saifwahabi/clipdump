@@ -2,7 +2,7 @@ import Foundation
 
 enum PlanGroupAction: ClipDumpAction {
     static let kind = "plan-group"
-    static let aliases = ["plan-section", "plan-groupe"]
+    static let aliases = ["plan-section", "plan-groupe", "goal-group", "goal-section", "goal-groupe"]
     static let group = "plans"
     static let usage = "@@plan-group: [Title] | <Group Name>"
 

@@ -102,7 +102,7 @@ extension NativeLifeBridge {
         return (sP[0], sP[1], eP[0], eP[1])
     }
 
-    private static func saveUndoBatch(action: String, events: [EKEvent]) {
+    static func saveUndoBatch(action: String, events: [EKEvent]) {
         guard !events.isEmpty else { return }
         let entries = events.map { ev in
             CalendarUndoEntry(

@@ -2,25 +2,43 @@ import Foundation
 import AppKit
 import EventKit
 
-// ── Plan v3 ↔ Calendar & Reminders Bridge ──
-// Schedules timed plan tasks into real free Calendar slots, exports tasks to
-// Apple Reminders, and syncs completed Reminders back into the plan Markdown.
+// ── Plan/Goal v3 ↔ Calendar, Reminders & Timers Bridge ──
+// Schedules timed leaf tasks into real free Calendar slots, exports tasks to
+// Apple Reminders, syncs completed Reminders/Calendar blocks back, and launches Timers.
 
 extension NativeLifeBridge {
     private static func resolve_plan_task_indices(
-        tasks: [PlanTask],
+        plan: ProjectPlan,
         raw_selector: String,
-        default_timed_only: Bool
+        default_timed_only: Bool,
+        prefer_leaves: Bool = true
     ) -> [Int] {
+        let tasks = plan.tasks
         let clean = raw_selector.trimmingCharacters(in: .whitespacesAndNewlines)
         let low = clean.lowercased()
 
+        let baseIndices: [Int] = prefer_leaves
+            ? tasks.indices.filter { !tasks[$0].done && plan.isLeafTask(at: $0) }
+            : tasks.indices.filter { !tasks[$0].done }
+
         if clean.isEmpty || low == "timed" {
             if default_timed_only {
-                let timed = tasks.indices.filter { !tasks[$0].done && tasks[$0].estimatedMinutes > 0 }
+                let timed = baseIndices.filter { tasks[$0].estimatedMinutes > 0 }
                 if !timed.isEmpty { return timed }
             }
-            return tasks.indices.filter { !tasks[$0].done }
+            return baseIndices
+        }
+        if low == "leaves" || low == "feuilles" {
+            return tasks.indices.filter { !tasks[$0].done && plan.isLeafTask(at: $0) }
+        }
+        if low == "next" || low == "suivant" {
+            if let firstLeaf = tasks.indices.first(where: { !tasks[$0].done && plan.isLeafTask(at: $0) }) {
+                return [firstLeaf]
+            }
+            if let firstAny = tasks.indices.first(where: { !tasks[$0].done }) {
+                return [firstAny]
+            }
+            return []
         }
         if ["all", "*", "tous"].contains(low) {
             return tasks.indices.filter { !tasks[$0].done }
@@ -32,27 +50,51 @@ extension NativeLifeBridge {
             if tok_low.hasPrefix("group:") || tok_low.hasPrefix("groupe:") {
                 let group_q = String(token.dropFirst(token.firstIndex(of: ":")!.utf16Offset(in: token) + 1))
                     .trimmingCharacters(in: .whitespaces).lowercased()
-                for idx in tasks.indices where !tasks[idx].done && tasks[idx].group.lowercased().contains(group_q) {
+                for idx in baseIndices where tasks[idx].group.lowercased().contains(group_q) {
                     selected_set.insert(idx)
                 }
                 continue
             }
-            if token.contains("..") {
-                let bounds = token.components(separatedBy: "..").map {
-                    $0.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: "T", with: "")
-                }
-                if bounds.count == 2, let a = Int(bounds[0]), let b = Int(bounds[1]) {
-                    let lo = max(1, min(a, b))
-                    let hi = min(tasks.count, max(a, b))
-                    if lo <= hi {
-                        for num in lo...hi where !tasks[num - 1].done { selected_set.insert(num - 1) }
-                    }
+            if tok_low.hasSuffix(".*") {
+                let baseId = String(token.dropLast(2)).trimmingCharacters(in: .whitespaces)
+                if let pIdx = tasks.firstIndex(where: { $0.id == baseId }) {
+                    let sub = plan.subtreeIndices(of: pIdx)
+                    let candidates = sub.isEmpty ? [pIdx] : sub.filter { plan.isLeafTask(at: $0) }
+                    for k in candidates where !tasks[k].done { selected_set.insert(k) }
                     continue
                 }
             }
+            if token.contains("..") {
+                let rawBounds = token.components(separatedBy: "..").map { $0.trimmingCharacters(in: .whitespaces) }
+                if rawBounds.count == 2 {
+                    if let idxA = tasks.firstIndex(where: { $0.id == rawBounds[0] }),
+                       let idxB = tasks.firstIndex(where: { $0.id == rawBounds[1] }) {
+                        let lo = min(idxA, idxB)
+                        let hi = max(idxA, idxB)
+                        for k in lo...hi where !tasks[k].done && (!prefer_leaves || plan.isLeafTask(at: k)) {
+                            selected_set.insert(k)
+                        }
+                        continue
+                    }
+                    let bounds = rawBounds.map { $0.uppercased().replacingOccurrences(of: "T", with: "") }
+                    if let a = Int(bounds[0]), let b = Int(bounds[1]) {
+                        let lo = max(1, min(a, b))
+                        let hi = min(tasks.count, max(a, b))
+                        if lo <= hi {
+                            for num in lo...hi where !tasks[num - 1].done { selected_set.insert(num - 1) }
+                        }
+                        continue
+                    }
+                }
+            }
+            let cleanTok = token.trimmingCharacters(in: CharacterSet(charactersIn: "`"))
+            if let exactIdx = tasks.firstIndex(where: { $0.id == cleanTok }) {
+                if !tasks[exactIdx].done { selected_set.insert(exactIdx) }
+                continue
+            }
             if let rx = try? NSRegularExpression(pattern: #"^T?(\d+)$"#, options: .caseInsensitive),
-               let match = rx.firstMatch(in: token, range: NSRange(location: 0, length: (token as NSString).length)) {
-                let num_str = (token as NSString).substring(with: match.range(at: 1))
+               let match = rx.firstMatch(in: cleanTok, range: NSRange(location: 0, length: (cleanTok as NSString).length)) {
+                let num_str = (cleanTok as NSString).substring(with: match.range(at: 1))
                 if let num = Int(num_str), num >= 1 && num <= tasks.count && !tasks[num - 1].done {
                     selected_set.insert(num - 1)
                     continue
@@ -90,7 +132,7 @@ extension NativeLifeBridge {
         return result
     }
 
-    // ── @@plan-schedule ──
+    // ── @@plan-schedule / @@goal-schedule ──
     static func planSchedule(
         projectPath: String,
         spec: String,
@@ -106,7 +148,7 @@ extension NativeLifeBridge {
         let title_query = parts.first ?? ""
         let matches = PlanStore.shared.matchingPlans(projectPath: projectPath, query: title_query)
         guard let plan = matches.first else {
-            return (false, "", "", false, title_query.isEmpty ? "no active plan found" : "no plan matched '\(title_query)'")
+            return (false, "", "", false, title_query.isEmpty ? "no active goal/plan found" : "no goal/plan matched '\(title_query)'")
         }
 
         let kv = parseKeyValueBody(body)
@@ -116,13 +158,20 @@ extension NativeLifeBridge {
         let win = parse_hour_window(win_raw)
         let buffer_min = max(0, kv["buffer"].flatMap { Int($0.replacingOccurrences(of: "m", with: "")) } ?? 10)
         let cal_name = kv["calendar"] ?? ""
-        let default_task_min = max(15, kv["default_duration"].flatMap { Int($0.replacingOccurrences(of: "m", with: "")) } ?? 30)
+        let prefer = (kv["prefer"] ?? "earliest").trimmingCharacters(in: .whitespaces).lowercased()
+        let chunk_min = max(0, kv["chunk"].flatMap { parse_plan_duration_minutes($0) ?? Int($0.replacingOccurrences(of: "m", with: "")) } ?? 0)
+        let default_task_min = max(15, kv["default_duration"].flatMap { parse_plan_duration_minutes($0) ?? Int($0.replacingOccurrences(of: "m", with: "")) } ?? 30)
 
         guard let range = resolveExplicitDateRange(range_raw) else {
             return (false, "", "", false, "invalid schedule range '\(range_raw)'")
         }
 
-        let task_indices = resolve_plan_task_indices(tasks: plan.tasks, raw_selector: selector, default_timed_only: selector.isEmpty || selector.lowercased() == "timed")
+        let task_indices = resolve_plan_task_indices(
+            plan: plan,
+            raw_selector: selector,
+            default_timed_only: selector.isEmpty || selector.lowercased() == "timed",
+            prefer_leaves: true
+        )
         guard !task_indices.isEmpty else {
             return (true, "no unchecked tasks to schedule in '\(plan.title)'", "", false, "")
         }
@@ -186,57 +235,93 @@ extension NativeLifeBridge {
             cursor_day = calendar.date(byAdding: .day, value: 1, to: cursor_day)!
         }
 
-        struct PlannedSlot {
-            let task: PlanTask
-            let duration_min: Int
-            let start: Date
-            let end: Date
+        // Order windows by preference if requested (morning / afternoon / evening / latest)
+        if prefer == "morning" || prefer == "afternoon" || prefer == "evening" || prefer == "latest" {
+            free_windows.sort { a, b in
+                let ha = calendar.component(.hour, from: a.start)
+                let hb = calendar.component(.hour, from: b.start)
+                func rank(_ h: Int) -> Int {
+                    switch prefer {
+                    case "morning":   return (h >= 6 && h < 12) ? 0 : 1
+                    case "afternoon": return (h >= 12 && h < 17) ? 0 : 1
+                    case "evening":   return (h >= 17 && h <= 23) ? 0 : 1
+                    default:          return 0
+                    }
+                }
+                let ra = rank(ha)
+                let rb = rank(hb)
+                if ra != rb { return ra < rb }
+                return prefer == "latest" ? (a.start > b.start) : (a.start < b.start)
+            }
         }
 
-        var planned_slots: [PlannedSlot] = []
-        var skipped_already_scheduled: [String] = []
-        var unplaced_tasks: [String] = []
-        var window_idx = 0
-        var window_cursor = free_windows.first?.start ?? range.start
+        struct WorkBlock {
+            let task: PlanTask
+            let labelTitle: String
+            let duration_min: Int
+        }
 
+        var blocks_to_place: [WorkBlock] = []
+        var skipped_already_scheduled: [String] = []
         for ti in task_indices {
             let task = plan.tasks[ti]
             if already_tagged_ids.contains(task.id) {
                 skipped_already_scheduled.append("\(task.id) (\(task.title))")
                 continue
             }
-            let dur_min = task.estimatedMinutes > 0 ? task.estimatedMinutes : default_task_min
-            let dur_sec = TimeInterval(dur_min * 60)
-            var placed = false
+            let total_min = task.estimatedMinutes > 0 ? task.estimatedMinutes : default_task_min
+            if chunk_min >= 15 && total_min > chunk_min {
+                let total_parts = Int(ceil(Double(total_min) / Double(chunk_min)))
+                var rem = total_min
+                var part = 1
+                while rem > 0 {
+                    let slice = min(rem, chunk_min)
+                    blocks_to_place.append(WorkBlock(task: task, labelTitle: "\(task.title) (\(part)/\(total_parts))", duration_min: slice))
+                    rem -= slice
+                    part += 1
+                }
+            } else {
+                blocks_to_place.append(WorkBlock(task: task, labelTitle: task.title, duration_min: total_min))
+            }
+        }
 
-            while window_idx < free_windows.count {
-                let win_end = free_windows[window_idx].end
-                let slot_start = max(window_cursor, free_windows[window_idx].start)
+        struct PlannedSlot {
+            let task: PlanTask
+            let labelTitle: String
+            let duration_min: Int
+            let start: Date
+            let end: Date
+        }
+
+        var planned_slots: [PlannedSlot] = []
+        var unplaced_tasks: [String] = []
+        var window_cursors = free_windows.map { $0.start }
+
+        for blk in blocks_to_place {
+            let dur_sec = TimeInterval(blk.duration_min * 60)
+            var placed = false
+            for idx in free_windows.indices {
+                let slot_start = window_cursors[idx]
                 let slot_end = slot_start.addingTimeInterval(dur_sec)
-                if slot_end <= win_end {
-                    planned_slots.append(PlannedSlot(task: task, duration_min: dur_min, start: slot_start, end: slot_end))
-                    window_cursor = slot_end.addingTimeInterval(TimeInterval(buffer_min * 60))
+                if slot_end <= free_windows[idx].end {
+                    planned_slots.append(PlannedSlot(task: blk.task, labelTitle: blk.labelTitle, duration_min: blk.duration_min, start: slot_start, end: slot_end))
+                    window_cursors[idx] = slot_end.addingTimeInterval(TimeInterval(buffer_min * 60))
                     placed = true
                     break
-                } else {
-                    window_idx += 1
-                    if window_idx < free_windows.count {
-                        window_cursor = free_windows[window_idx].start
-                    }
                 }
             }
             if !placed {
-                unplaced_tasks.append("\(task.id) (\(task.title) · \(dur_min)m)")
+                unplaced_tasks.append("\(blk.task.id) (\(blk.labelTitle) · \(blk.duration_min)m)")
             }
         }
 
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH:mm"
         let slot_lines = planned_slots.map { s in
-            "- `\(s.task.id)` **\(s.task.title)** · \(df.string(from: s.start)) - \(String(df.string(from: s.end).suffix(5))) (\(s.duration_min)m)"
+            "- `\(s.task.id)` **\(s.labelTitle)** · \(df.string(from: s.start)) - \(String(df.string(from: s.end).suffix(5))) (\(s.duration_min)m)"
         }
 
         if preview_only {
-            var parts_out = ["# PLAN SCHEDULE PREVIEW: \(plan.title) (\(planned_slots.count) block(s))", "Source: dump-src"]
+            var parts_out = ["# GOAL SCHEDULE PREVIEW: \(plan.title) (\(planned_slots.count) block(s))", "Source: dump-src"]
             parts_out.append(slot_lines.isEmpty ? "(no slots could be placed)" : slot_lines.joined(separator: "\n"))
             if !skipped_already_scheduled.isEmpty {
                 parts_out.append("Already scheduled: " + skipped_already_scheduled.joined(separator: ", "))
@@ -255,15 +340,15 @@ extension NativeLifeBridge {
         }
 
         let preview_text = planned_slots.map { s in
-            "[\(s.task.id)] \(s.task.title) -> \(df.string(from: s.start)) - \(String(df.string(from: s.end).suffix(5))) (\(s.duration_min)m)"
+            "[\(s.task.id)] \(s.labelTitle) -> \(df.string(from: s.start)) - \(String(df.string(from: s.end).suffix(5))) (\(s.duration_min)m)"
         }.joined(separator: "\n")
             + (skipped_already_scheduled.isEmpty ? "" : "\n\nSkipped (already scheduled): \(skipped_already_scheduled.count)")
             + (unplaced_tasks.isEmpty ? "" : "\nUnplaced (no room): \(unplaced_tasks.joined(separator: ", "))")
 
         let auth = authorizeAIAction(
             category: .calendarWrite,
-            title: L10n.t("Schedule \(planned_slots.count) Plan Task(s)?", "Planifier \(planned_slots.count) tâche(s) ?"),
-            subtitle: "Plan: \(plan.title) · \(range.label)",
+            title: L10n.t("Schedule \(planned_slots.count) Step(s)?", "Planifier \(planned_slots.count) étape(s) ?"),
+            subtitle: "Goal: \(plan.title) · \(range.label)",
             body: preview_text,
             confirmLabel: L10n.t("Schedule All", "Tout planifier"),
             allowInteractive: allowInteractive, batch: batch
@@ -276,7 +361,7 @@ extension NativeLifeBridge {
         var saved_count = 0
         for s in planned_slots {
             let ev = EKEvent(eventStore: store)
-            ev.title = s.task.title
+            ev.title = s.labelTitle
             ev.startDate = s.start
             ev.endDate = s.end
             ev.calendar = target_cal
@@ -290,7 +375,86 @@ extension NativeLifeBridge {
         return (true, summary, "", false, "")
     }
 
-    // ── @@plan-remind ──
+    // ── @@plan-unschedule / @@goal-unschedule ──
+    static func planUnschedule(
+        projectPath: String,
+        spec: String,
+        dryRun: Bool,
+        allowInteractive: Bool,
+        batch: BatchPermissionContext? = nil
+    ) -> (ok: Bool, summary: String, error: String) {
+        let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        let title_query = parts.first ?? ""
+        let selector = parts.count >= 2 ? parts[1] : "all"
+        let matches = PlanStore.shared.matchingPlans(projectPath: projectPath, query: title_query)
+        guard let plan = matches.first else {
+            return (false, "", title_query.isEmpty ? "no active goal/plan found" : "no goal/plan matched '\(title_query)'")
+        }
+
+        let store = EKEventStore()
+        guard requestEventsAccess(store) else {
+            return (false, "", "Calendar access denied.")
+        }
+
+        let start = Date().addingTimeInterval(-3600)
+        let end = Calendar.current.date(byAdding: .day, value: 90, to: start)!
+        let allEvents = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
+            .sorted { $0.startDate < $1.startDate }
+
+        let markerPrefix = "[Plan: \(plan.title) · "
+        var targetIds: Set<String>? = nil
+        let cleanSel = selector.trimmingCharacters(in: .whitespaces).lowercased()
+        if !cleanSel.isEmpty && !["all", "*", "tous"].contains(cleanSel) {
+            let indices = resolve_plan_task_indices(plan: plan, raw_selector: selector, default_timed_only: false, prefer_leaves: false)
+            targetIds = Set(indices.map { plan.tasks[$0].id })
+        }
+
+        var toDelete: [EKEvent] = []
+        for ev in allEvents {
+            let n = ev.notes ?? ""
+            guard let s = n.range(of: markerPrefix) else { continue }
+            let tail = n[s.upperBound...]
+            guard let e = tail.firstIndex(of: "]") else { continue }
+            let tid = String(tail[..<e]).trimmingCharacters(in: .whitespaces)
+            if let filter = targetIds, !filter.contains(tid) { continue }
+            toDelete.append(ev)
+        }
+
+        guard !toDelete.isEmpty else {
+            return (true, "no scheduled Calendar blocks matched '\(plan.title)'", "")
+        }
+
+        if dryRun {
+            return (true, "dry-run unschedule: \(toDelete.count) event(s)", "")
+        }
+
+        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH:mm"
+        let previewBody = toDelete.map { ev in
+            "[\(ev.calendar?.title ?? "Cal")] \(ev.title ?? "Untitled") · \(df.string(from: ev.startDate)) - \(String(df.string(from: ev.endDate).suffix(5)))"
+        }.joined(separator: "\n")
+
+        let auth = authorizeAIAction(
+            category: .calendarDelete,
+            title: L10n.t("Unschedule \(toDelete.count) Goal Event(s)?", "Déplanifier \(toDelete.count) événement(s) ?"),
+            subtitle: L10n.t("Saved to calendar-undo.json before removal.", "Sauvegardé dans calendar-undo.json avant suppression."),
+            body: previewBody,
+            confirmLabel: L10n.t("Remove All", "Tout supprimer"),
+            allowInteractive: allowInteractive, batch: batch
+        )
+        guard auth.allowed else { return (false, "", auth.reason) }
+
+        CalendarService.saveUndoBatch(action: "plan-unschedule \(plan.title)", events: toDelete)
+        var removed = 0
+        for ev in toDelete {
+            do { try store.remove(ev, span: .thisEvent, commit: false); removed += 1 } catch {}
+        }
+        do { try store.commit() } catch {
+            return (false, "", "failed to remove events: \(error.localizedDescription)")
+        }
+        return (true, "unscheduled \(removed) event(s) from '\(plan.title)'", "")
+    }
+
+    // ── @@plan-remind / @@goal-remind ──
     static func planRemind(
         projectPath: String,
         spec: String,
@@ -302,14 +466,14 @@ extension NativeLifeBridge {
         let title_query = parts.first ?? ""
         let matches = PlanStore.shared.matchingPlans(projectPath: projectPath, query: title_query)
         guard let plan = matches.first else {
-            return (false, "", title_query.isEmpty ? "no active plan found" : "no plan matched '\(title_query)'")
+            return (false, "", title_query.isEmpty ? "no active goal/plan found" : "no goal/plan matched '\(title_query)'")
         }
-        let selector = parts.count >= 2 ? parts[1] : "all"
+        let selector = parts.count >= 2 ? parts[1] : "leaves"
         let list_name = parts.count >= 3 ? parts[2] : ""
         let prio_raw = (parts.count >= 4 ? parts[3] : "").lowercased()
         let prio_val = (prio_raw == "high" || prio_raw == "1") ? 1 : ((prio_raw == "med" || prio_raw == "medium" || prio_raw == "5") ? 5 : ((prio_raw == "low" || prio_raw == "9") ? 9 : 0))
 
-        let task_indices = resolve_plan_task_indices(tasks: plan.tasks, raw_selector: selector, default_timed_only: false)
+        let task_indices = resolve_plan_task_indices(plan: plan, raw_selector: selector, default_timed_only: false, prefer_leaves: true)
         guard !task_indices.isEmpty else {
             return (true, "no unchecked tasks to export to Reminders", "")
         }
@@ -375,8 +539,8 @@ extension NativeLifeBridge {
 
         let auth = authorizeAIAction(
             category: .remindersWrite,
-            title: L10n.t("Add \(to_create.count) Plan Task(s) to Reminders?", "Ajouter \(to_create.count) tâche(s) aux Rappels ?"),
-            subtitle: "Plan: \(plan.title) -> List: \(target_list?.title ?? "Default")",
+            title: L10n.t("Add \(to_create.count) Step(s) to Reminders?", "Ajouter \(to_create.count) étape(s) aux Rappels ?"),
+            subtitle: "Goal: \(plan.title) -> List: \(target_list?.title ?? "Default")",
             body: preview_lines,
             confirmLabel: L10n.t("Add Reminders", "Ajouter"),
             allowInteractive: allowInteractive, batch: batch
@@ -405,11 +569,11 @@ extension NativeLifeBridge {
         return (true, "added \(added) reminder(s) from '\(plan.title)'", "")
     }
 
-    // ── @@plan-sync ──
-    static func planSync(projectPath: String, titleQuery: String, dryRun: Bool) -> (ok: Bool, summary: String, payload: String, error: String) {
+    // ── @@plan-sync / @@goal-sync ──
+    static func planSync(projectPath: String, titleQuery: String, tag: String = "", dryRun: Bool) -> (ok: Bool, summary: String, payload: String, error: String) {
         let matches = PlanStore.shared.matchingPlans(projectPath: projectPath, query: titleQuery)
         guard let plan = matches.first else {
-            return (false, "", "", titleQuery.isEmpty ? "no active plan found" : "no plan matched '\(titleQuery)'")
+            return (false, "", "", titleQuery.isEmpty ? "no active goal/plan found" : "no goal/plan matched '\(titleQuery)'")
         }
 
         let store = EKEventStore()
@@ -433,6 +597,21 @@ extension NativeLifeBridge {
             if !rt.isEmpty { completed_titles.insert(rt) }
         }
 
+        let includeCal = tag.lowercased().contains("cal")
+        if includeCal && requestEventsAccess(store) {
+            let now = Date()
+            let pastStart = Calendar.current.date(byAdding: .day, value: -14, to: now)!
+            for ev in store.events(matching: store.predicateForEvents(withStart: pastStart, end: now, calendars: nil)) where ev.endDate <= now {
+                let n = ev.notes ?? ""
+                if let s = n.range(of: prefix) {
+                    let tail = n[s.upperBound...]
+                    if let e = tail.firstIndex(of: "]") {
+                        completed_ids.insert(String(tail[..<e]).trimmingCharacters(in: .whitespaces).uppercased())
+                    }
+                }
+            }
+        }
+
         var refs_to_check: [String] = []
         for t in plan.tasks where !t.done {
             if completed_ids.contains(t.id.uppercased()) || completed_titles.contains(t.title.lowercased()) {
@@ -441,7 +620,7 @@ extension NativeLifeBridge {
         }
 
         if refs_to_check.isEmpty {
-            let payload = "# PLAN SYNC: \(plan.title)\nSource: dump-src\n\nNo newly completed Reminders matched unchecked tasks in this plan."
+            let payload = "# GOAL SYNC: \(plan.title)\nSource: dump-src\n\nNo newly completed Reminders matched unchecked steps in this goal."
             return (true, "0 tasks synced", payload, "")
         }
 
@@ -452,12 +631,59 @@ extension NativeLifeBridge {
         let updated_plan = PlanStore.shared.matchingPlans(projectPath: projectPath, query: plan.title).first ?? plan
         let rem_str = updated_plan.remainingMinutes > 0 ? " · ~\(format_plan_duration_label(updated_plan.remainingMinutes)) left" : ""
         let payload = """
-        # PLAN SYNC: \(plan.title)
+        # GOAL SYNC: \(plan.title)
         Source: dump-src
 
-        Checked off **\(refs_to_check.count)** task(s) completed in Apple Reminders: `\(ref_spec)`
+        Checked off **\(refs_to_check.count)** step(s) completed in Reminders\(includeCal ? "/Calendar" : ""): `\(ref_spec)`
         Progress: **\(updated_plan.doneCount)/\(updated_plan.tasks.count)**\(rem_str)
         """
         return (true, "synced \(refs_to_check.count) task(s)", payload, "")
+    }
+
+    // ── @@plan-timer / @@goal-timer ──
+    static func planTimer(projectPath: String, spec: String, dryRun: Bool) -> (ok: Bool, summary: String, error: String) {
+        let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        let title_query: String
+        let ref_query: String
+        let dur_override: String
+        if parts.count >= 3 {
+            title_query = parts[0]
+            ref_query = parts[1]
+            dur_override = parts[2]
+        } else if parts.count == 2 {
+            title_query = parts[0]
+            ref_query = parts[1]
+            dur_override = ""
+        } else {
+            title_query = ""
+            ref_query = parts.first?.isEmpty == false ? parts[0] : "next"
+            dur_override = ""
+        }
+
+        let matches = PlanStore.shared.matchingPlans(projectPath: projectPath, query: title_query)
+        guard let plan = matches.first else {
+            return (false, "", title_query.isEmpty ? "no active goal/plan found" : "no goal/plan matched '\(title_query)'")
+        }
+
+        let indices = resolve_plan_task_indices(plan: plan, raw_selector: ref_query.isEmpty ? "next" : ref_query, default_timed_only: false, prefer_leaves: false)
+        guard let ti = indices.first else {
+            return (false, "", "no unchecked step matched '\(ref_query)' in '\(plan.title)'")
+        }
+        let task = plan.tasks[ti]
+        let durToken: String
+        if !dur_override.isEmpty {
+            durToken = dur_override
+        } else {
+            let eff = plan.effectiveRemainingMinutes(at: ti)
+            let mins = task.estimatedMinutes > 0 ? task.estimatedMinutes : (eff > 0 ? eff : 25)
+            durToken = "\(mins)m"
+        }
+
+        if dryRun {
+            return (true, "dry-run timer: \(durToken) | \(task.id): \(task.title)", "")
+        }
+
+        let res = TimerManager.shared.start(spec: "\(durToken) | \(task.id): \(task.title)")
+        return (res.ok, res.detail, res.error)
     }
 }
