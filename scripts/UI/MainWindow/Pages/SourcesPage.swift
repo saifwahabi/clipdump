@@ -62,8 +62,8 @@ extension MainAppWindowController {
             let eStack = NSStackView()
             eStack.edgeInsets = NSEdgeInsets(top: 24, left: 20, bottom: 24, right: 20)
             let lbl = NSTextField(labelWithString: L10n.t(
-                "Add or select a workspace in Projects first to manage trusted apps for that folder.",
-                "Ajoutez ou sélectionnez d'abord un dossier dans Projets pour gérer ses applications."
+                "Add or select a workspace in Folders first to manage trusted apps for that folder.",
+                "Ajoutez ou sélectionnez d'abord un dossier dans Dossiers pour gérer ses applications."
             ))
             lbl.font = NSFont.systemFont(ofSize: 13)
             lbl.textColor = .secondaryLabelColor

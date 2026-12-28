@@ -358,8 +358,8 @@ extension MainAppWindowController {
             let emptyStack = NSStackView()
             emptyStack.edgeInsets = NSEdgeInsets(top: 18, left: 16, bottom: 18, right: 16)
             let lbl = NSTextField(labelWithString: L10n.t(
-                "Add a folder in Projects first to configure per-project settings.",
-                "Ajoutez d'abord un dossier dans Projets pour le configurer ici."
+                "Add a folder in Folders first to configure per-folder settings.",
+                "Ajoutez d'abord un dossier dans Dossiers pour le configurer ici."
             ))
             lbl.font = NSFont.systemFont(ofSize: 12.5)
             lbl.textColor = .secondaryLabelColor

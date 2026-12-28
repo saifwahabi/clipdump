@@ -202,11 +202,11 @@ extension MainAppWindowController {
         titleStack.alignment = .leading
         titleStack.spacing = 4
 
-        let titleLbl = NSTextField(labelWithString: L10n.t("Your Workspaces", "Vos espaces de travail"))
+        let titleLbl = NSTextField(labelWithString: L10n.t("Folders", "Dossiers"))
         titleLbl.font = NSFont.systemFont(ofSize: 22, weight: .bold)
         let subLbl = NSTextField(labelWithString: L10n.t(
-            "Choose the folder or Obsidian vault where your files live.",
-            "Choisissez le dossier ou le coffre Obsidian où vivent vos fichiers."
+            "Choose the folder or Obsidian vault where your files live (⌘⇧F to switch anytime).",
+            "Choisissez le dossier ou le coffre Obsidian où vivent vos fichiers (⌘⇧F pour changer)."
         ))
         subLbl.font = NSFont.systemFont(ofSize: 13)
         subLbl.textColor = .secondaryLabelColor

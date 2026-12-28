@@ -82,8 +82,8 @@ final class DumpPlansController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         searchField.focusRingType = .none
         searchField.font = NSFont.systemFont(ofSize: 18, weight: .regular)
         searchField.placeholderString = L10n.t(
-            "Search plans to share with AI… (↑/↓ · Space stage · ⌘⏎ / ⏎ copy)",
-            "Rechercher des plans pour l'IA… (↑/↓ · Espace · ⌘⏎ / ⏎ copier)"
+            "Search goals to share with AI… (↑/↓ · Space stage · ⌘⏎ / ⏎ copy)",
+            "Rechercher des objectifs pour l'IA… (↑/↓ · Espace · ⌘⏎ / ⏎ copier)"
         )
         searchField.delegate = self
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -126,7 +126,7 @@ final class DumpPlansController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         bottomRow.addArrangedSubview(spacer)
 
-        let copyBtn = NSButton(title: L10n.t("Copy Plans for AI (⌘⏎)", "Copier pour l'IA (⌘⏎)"), target: self, action: #selector(copyCommandTriggered))
+        let copyBtn = NSButton(title: L10n.t("Copy Goals for AI (⌘⏎)", "Copier pour l'IA (⌘⏎)"), target: self, action: #selector(copyCommandTriggered))
         copyBtn.bezelStyle = .rounded
         bottomRow.addArrangedSubview(copyBtn)
 
@@ -275,11 +275,11 @@ final class DumpPlansController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         chk.state = stagedPlanIds.contains(plan.id) ? .on : .off
         cell.addArrangedSubview(chk)
 
-        if let img = makeSymbol("doc.text.fill", pointSize: 15, weight: .medium, color: .systemBlue) {
+        if let img = makeSymbol("target", pointSize: 15, weight: .medium, color: .systemBlue) {
             cell.addArrangedSubview(NSImageView(image: img))
         }
 
-        let badge = NSTextField(labelWithString: " PLAN ")
+        let badge = NSTextField(labelWithString: " GOAL ")
         badge.font = NSFont.monospacedSystemFont(ofSize: 10, weight: .bold)
         badge.textColor = .systemBlue
         cell.addArrangedSubview(badge)
@@ -289,7 +289,7 @@ final class DumpPlansController: NSObject, NSTextFieldDelegate, NSTableViewDataS
         stack.alignment = .leading
         stack.spacing = 1
 
-        let title = NSTextField(labelWithString: plan.title.isEmpty ? "Untitled Plan" : plan.title)
+        let title = NSTextField(labelWithString: plan.title.isEmpty ? "Untitled Goal" : plan.title)
         title.font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
         title.lineBreakMode = .byTruncatingMiddle
 

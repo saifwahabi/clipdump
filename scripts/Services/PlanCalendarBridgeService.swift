@@ -443,7 +443,7 @@ extension NativeLifeBridge {
         )
         guard auth.allowed else { return (false, "", auth.reason) }
 
-        CalendarService.saveUndoBatch(action: "plan-unschedule \(plan.title)", events: toDelete)
+        saveUndoBatch(action: "plan-unschedule \(plan.title)", events: toDelete)
         var removed = 0
         for ev in toDelete {
             do { try store.remove(ev, span: .thisEvent, commit: false); removed += 1 } catch {}
