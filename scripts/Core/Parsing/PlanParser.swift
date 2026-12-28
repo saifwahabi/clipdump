@@ -249,9 +249,9 @@ func parsePlanCheckboxLines(from body: String) -> [ParsedCheckboxLine] {
                 }
                 let hier_id = treeCounters.map(String.init).joined(separator: ".")
 
-                // Strip redundant exact hierarchical ID prefix if present (e.g. "- [ ] 1.1 Foo")
+                // Strip redundant exact hierarchical ID prefix if present (e.g. "- [ ] 1.1 Foo" or "- [ ] 1. Foo", never "1.1" when id is "1")
                 let escaped_hid = NSRegularExpression.escapedPattern(for: hier_id)
-                if let exact_hid_rx = try? NSRegularExpression(pattern: #"^`?"# + escaped_hid + #"`?(?:[\s:.-]+|$)"#) {
+                if let exact_hid_rx = try? NSRegularExpression(pattern: #"^`?"# + escaped_hid + #"`?(?:[\s:-]+|\.(?!\d)[\s:-]*|$)"#) {
                     let stripped_hid = exact_hid_rx.stringByReplacingMatches(in: rest, range: NSRange(location: 0, length: (rest as NSString).length), withTemplate: "").trimmingCharacters(in: .whitespaces)
                     if !stripped_hid.isEmpty { rest = stripped_hid }
                 }
