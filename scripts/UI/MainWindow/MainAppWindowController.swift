@@ -232,8 +232,8 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         navCol.spacing = 4
 
         let topNavSpecs: [(NavTab, String, String)] = [
-            (.dashboard, L10n.t("Dashboard", "Tableau de bord"), "square.grid.2x2.fill"),
-            (.projects, L10n.t("Projects", "Projets"), "folder.fill"),
+            (.dashboard, L10n.t("Goals", "Objectifs"), "target"),
+            (.projects, L10n.t("Folders", "Dossiers"), "folder.fill"),
             (.activity, L10n.t("Activity", "Activité"), "clock.fill"),
             (.git, "Git", "arrow.triangle.branch"),
             (.skills, L10n.t("Skills", "Compétences"), "sparkles"),
@@ -733,8 +733,8 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     func reloadLocalizedChrome() {
-        navButtons[.dashboard]?.setTitle(L10n.t("Dashboard", "Tableau de bord"))
-        navButtons[.projects]?.setTitle(L10n.t("Projects", "Projets"))
+        navButtons[.dashboard]?.setTitle(L10n.t("Goals", "Objectifs"))
+        navButtons[.projects]?.setTitle(L10n.t("Folders", "Dossiers"))
         navButtons[.activity]?.setTitle(L10n.t("Activity", "Activité"))
         navButtons[.skills]?.setTitle(L10n.t("Skills", "Compétences"))
         navButtons[.actions]?.setTitle(L10n.t("Actions", "Actions"))

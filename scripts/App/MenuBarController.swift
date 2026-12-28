@@ -18,6 +18,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
     var searchController: RealtimeSearchController?
     var dumpSkillsController: DumpSkillsController?
     var dumpPlansController: DumpPlansController?
+    var dumpFoldersController: DumpFoldersController?
     var dumpActivityController: DumpActivityController?
     var mainWindowController: MainAppWindowController?
     var openWindowOnLaunch: Bool = false
@@ -288,20 +289,23 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         let modifiers = UInt32(cmdKey | shiftKey)
         var refD: EventHotKeyRef?
         var refS: EventHotKeyRef?
-        var refP: EventHotKeyRef?
+        var refG: EventHotKeyRef?
         var refA: EventHotKeyRef?
+        var refF: EventHotKeyRef?
         let idD = EventHotKeyID(signature: OSType(0x444D5053), id: 1)
         let idS = EventHotKeyID(signature: OSType(0x444D5053), id: 2)
-        let idP = EventHotKeyID(signature: OSType(0x444D5053), id: 3)
+        let idG = EventHotKeyID(signature: OSType(0x444D5053), id: 3)
         let idA = EventHotKeyID(signature: OSType(0x444D5053), id: 4)
+        let idF = EventHotKeyID(signature: OSType(0x444D5053), id: 5)
 
         let stD = RegisterEventHotKey(UInt32(kVK_ANSI_D), modifiers, idD, GetEventDispatcherTarget(), 0, &refD)
         let stS = RegisterEventHotKey(UInt32(kVK_ANSI_S), modifiers, idS, GetEventDispatcherTarget(), 0, &refS)
-        let stP = RegisterEventHotKey(UInt32(kVK_ANSI_P), modifiers, idP, GetEventDispatcherTarget(), 0, &refP)
+        let stG = RegisterEventHotKey(UInt32(kVK_ANSI_G), modifiers, idG, GetEventDispatcherTarget(), 0, &refG)
         let stA = RegisterEventHotKey(UInt32(kVK_ANSI_A), modifiers, idA, GetEventDispatcherTarget(), 0, &refA)
-        hotKeyRefs = [refD, refS, refP, refA]
+        let stF = RegisterEventHotKey(UInt32(kVK_ANSI_F), modifiers, idF, GetEventDispatcherTarget(), 0, &refF)
+        hotKeyRefs = [refD, refS, refG, refA, refF]
 
-        if stD == noErr || stS == noErr || stP == noErr || stA == noErr {
+        if stD == noErr || stS == noErr || stG == noErr || stA == noErr || stF == noErr {
             var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
             InstallEventHandler(GetEventDispatcherTarget(), { (_, event, userData) -> OSStatus in
                 let controller = Unmanaged<MenuBarController>.fromOpaque(userData!).takeUnretainedValue()
@@ -322,12 +326,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                     case 2: controller.onDumpSkills()
                     case 3: controller.onDumpPlans()
                     case 4: controller.onDumpActivity()
+                    case 5: controller.onDumpFolders()
                     default: controller.onDumpSrc()
                     }
                 }
                 return noErr
             }, 1, &eventType, UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()), nil)
-            print("\(ui.bold(ui.cyan("◆ router active:"))) \(ui.green("⌘⇧D")) Dump Src · \(ui.green("⌘⇧S")) Dump Skills · \(ui.green("⌘⇧P")) Dump Plans · \(ui.green("⌘⇧A")) Activity")
+            print("\(ui.bold(ui.cyan("◆ router active:"))) \(ui.green("⌘⇧A")) Activity · \(ui.green("⌘⇧S")) Skills · \(ui.green("⌘⇧D")) Files · \(ui.green("⌘⇧F")) Folders · \(ui.green("⌘⇧G")) Goals")
         }
     }
 
@@ -338,11 +343,11 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         dashItem.target = self
         menu.addItem(dashItem)
 
-        let projectsItem = NSMenuItem(title: L10n.t("Projects", "Projets"), action: nil, keyEquivalent: "")
+        let projectsItem = NSMenuItem(title: L10n.t("Folders", "Dossiers"), action: nil, keyEquivalent: "")
         let projectsSubmenu = NSMenu()
         let workspaces = WorkspaceStore.shared.workspaces
         if workspaces.isEmpty {
-            let emptyItem = NSMenuItem(title: L10n.t("No Projects Added", "Aucun dossier ajouté"), action: nil, keyEquivalent: "")
+            let emptyItem = NSMenuItem(title: L10n.t("No Folders Added", "Aucun dossier ajouté"), action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             projectsSubmenu.addItem(emptyItem)
         } else {
@@ -389,7 +394,11 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         dumpSkillsItem.target = self
         menu.addItem(dumpSkillsItem)
 
-        let dumpPlansItem = NSMenuItem(title: L10n.t("Share Plans (⌘⇧P)…", "Partager des plans (⌘⇧P)…"), action: #selector(onDumpPlans), keyEquivalent: "")
+        let dumpFoldersItem = NSMenuItem(title: L10n.t("Switch Folder (⌘⇧F)…", "Changer de dossier (⌘⇧F)…"), action: #selector(onDumpFolders), keyEquivalent: "")
+        dumpFoldersItem.target = self
+        menu.addItem(dumpFoldersItem)
+
+        let dumpPlansItem = NSMenuItem(title: L10n.t("Share Goals (⌘⇧G)…", "Partager des objectifs (⌘⇧G)…"), action: #selector(onDumpPlans), keyEquivalent: "")
         dumpPlansItem.target = self
         dumpPlansItem.isEnabled = (root != nil)
         menu.addItem(dumpPlansItem)
@@ -603,6 +612,26 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         })
     }
 
+    @objc func onDumpFolders() {
+        if dumpFoldersController == nil {
+            dumpFoldersController = DumpFoldersController()
+        }
+        setRouterState(.normal)
+        dumpFoldersController?.show(onSelected: { [weak self] ws in
+            self?.switchWorkspace(id: ws.id)
+            let baseState: RouterState = (self?.active ?? true) ? .normal : .paused
+            self?.currentState = baseState
+            self?.syncStateAppearance()
+        }, onAddFolder: { [weak self] in
+            self?.promptAddProject()
+        }, onDismiss: { [weak self] in
+            guard let self = self else { return }
+            let baseState: RouterState = self.active ? .normal : .paused
+            self.currentState = baseState
+            self.syncStateAppearance()
+        })
+    }
+
     @objc func onDumpPlans() {
         guard let root = root else {
             openDashboard()
@@ -622,9 +651,9 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                 timestamp: Date(),
                 projectName: projectName,
                 projectPath: root.path,
-                sourceApp: "Dump Plans",
+                sourceApp: "Dump Goals",
                 status: "copied",
-                summary: "PLAN DUMP \(chosenPlans.count) plan(s) (~\(formatTokenCount(tokens)) tokens)",
+                summary: "GOAL DUMP \(chosenPlans.count) goal(s) (~\(formatTokenCount(tokens)) tokens)",
                 actions: chosenPlans.map {
                     RouterEventAction(badge: "DUMP", kind: "dump-plan", target: $0.title, detail: "copied to clipboard", ok: true)
                 },

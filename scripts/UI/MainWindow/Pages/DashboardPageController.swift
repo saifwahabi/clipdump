@@ -19,7 +19,6 @@ final class DashboardPageController: NSObject {
     private var domeBotView: AIDomeBotView!
     private var domeHeadlineLabel: NSTextField!
     private var domeSubtitleLabel: NSTextField!
-    private var editingPlanId: String?
     private var lastRenderFingerprint: String = ""
 
     init(menuController: MenuBarController?) {
@@ -43,7 +42,7 @@ final class DashboardPageController: NSObject {
         titleStack.spacing = 2
         titleStack.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
-        titleLbl = NSTextField(labelWithString: "Dashboard")
+        titleLbl = NSTextField(labelWithString: "Goals")
         titleLbl.font = NSFont.systemFont(ofSize: 22, weight: .bold)
         subLbl = NSTextField(labelWithString: "")
         subLbl.font = NSFont.systemFont(ofSize: 12.5)
@@ -178,19 +177,19 @@ final class DashboardPageController: NSObject {
             if let plan = activePlan {
                 let prog = plan.tasks.isEmpty ? "" : " (\(plan.doneCount)/\(plan.tasks.count))"
                 return (
-                    L10n.t("Plan: \(plan.title)\(prog)", "Plan : \(plan.title)\(prog)"),
-                    L10n.t("Watching clipboard · copy AI output with @@plan, @@plan-edit, or @@plan-insert.", "Écoute active · utilisez @@plan, @@plan-edit ou @@plan-insert.")
+                    L10n.t("Goal: \(plan.title)\(prog)", "Objectif : \(plan.title)\(prog)"),
+                    L10n.t("Watching clipboard · update via @@goal-check, @@goal-tasks, @@goal-schedule, or @@goal.", "Écoute active · mettez à jour via @@goal-check, @@goal-tasks ou @@goal.")
                 )
             }
             if let name = ws?.name {
                 return (
                     L10n.t("Watching Clipboard for \(name)", "Écoute active pour \(name)"),
-                    L10n.t("Copy from any AI to update files/plans, or click the dome to share files.", "Copiez depuis une IA ou cliquez sur le dôme pour partager.")
+                    L10n.t("Copy from any AI to update files/goals, or click the dome to share files.", "Copiez depuis une IA ou cliquez sur le dôme pour partager.")
                 )
             }
             return (
                 L10n.t("AI Bridge Ready", "Pont IA prêt"),
-                L10n.t("Open Projects to connect your first folder or Obsidian vault.", "Ouvrez Projets pour connecter un dossier.")
+                L10n.t("Open Folders to connect your first folder or Obsidian vault.", "Ouvrez Dossiers pour connecter un dossier.")
             )
         case .paused:
             return (
@@ -233,10 +232,10 @@ final class DashboardPageController: NSObject {
     }
 
     func reload(force: Bool = false) {
-        titleLbl.stringValue = L10n.t("Dashboard", "Tableau de bord")
+        titleLbl.stringValue = L10n.t("Goals", "Objectifs")
         subLbl.stringValue = L10n.t(
-            "Plans, breakdowns, and diagrams shared across AI conversations.",
-            "Plans, réflexions et diagrammes partagés au fil des conversations IA."
+            "AI-managed goals, nested step trees, durations, and diagrams.",
+            "Objectifs gérés par l'IA, étapes hiérarchiques, durées et diagrammes."
         )
 
         reloadWorkspacePopup()
@@ -245,7 +244,7 @@ final class DashboardPageController: NSObject {
         let rootPath = menuController?.root?.path ?? "none"
         let activePlan = menuController?.root.flatMap { PlanStore.shared.activePlan(for: $0.path) }
         let planCount = menuController?.root.map { PlanStore.shared.plans(for: $0.path).count } ?? 0
-        let fp = "\(rootPath)|\(activePlan?.id ?? "")|\(activePlan?.updatedAt.timeIntervalSince1970 ?? 0)|\(planCount)|\(editingPlanId ?? "")|\(isLightThemeActive())|\(L10n.isFrench)"
+        let fp = "\(rootPath)|\(activePlan?.id ?? "")|\(activePlan?.updatedAt.timeIntervalSince1970 ?? 0)|\(planCount)|\(isLightThemeActive())|\(L10n.isFrench)"
         if !force && fp == lastRenderFingerprint && !stack.arrangedSubviews.isEmpty {
             return
         }
@@ -263,11 +262,11 @@ final class DashboardPageController: NSObject {
                 eStack.addArrangedSubview(NSImageView(image: ico))
             }
             let msg = NSTextField(labelWithString: L10n.t(
-                "Connect a workspace folder to start using Plans",
-                "Connectez un dossier pour utiliser les Plans"
+                "Connect a folder to start using Goals",
+                "Connectez un dossier pour utiliser les Objectifs"
             ))
             msg.font = NSFont.systemFont(ofSize: 14.5, weight: .semibold)
-            let pickBtn = makeActionButton(L10n.t("Open Projects", "Ouvrir Projets"), symbol: "folder", accent: true) { [weak self] in
+            let pickBtn = makeActionButton(L10n.t("Open Folders", "Ouvrir Dossiers"), symbol: "folder", accent: true) { [weak self] in
                 self?.onOpenProjects?()
             }
             eStack.addArrangedSubview(msg)
@@ -283,7 +282,7 @@ final class DashboardPageController: NSObject {
 
     private enum MarkdownUIBlock {
         case prose(String)
-        case checkbox(lineIndex: Int, done: Bool, text: String)
+        case checkbox(lineIndex: Int, indentLevel: Int, done: Bool, text: String)
         case code(lang: String, body: String)
         case actions(raw: String)
         case details(summary: String, body: String)
@@ -427,13 +426,24 @@ final class DashboardPageController: NSObject {
                 }
             }
 
-            // 6. Interactive Checkbox line (- [ ], - [], -todo:, task:, -done:)
+            // 6. Interactive Checkbox line (- [ ], - [], -todo:, task:, -done:) with nesting depth
+            let leading_spaces: Int = {
+                var space_count = 0
+                for ch in line {
+                    if ch == " " { space_count += 1 }
+                    else if ch == "\t" { space_count += 2 }
+                    else { break }
+                }
+                return space_count
+            }()
+            let indent_level = min(5, leading_spaces / 2)
+
             if let km = checkRx.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) {
                 flushProse()
                 let mark = ns.substring(with: km.range(at: 1))
                 let done = (mark.lowercased() == "x" || mark == "✓")
                 let text = ns.substring(with: km.range(at: 2)).trimmingCharacters(in: .whitespaces)
-                blocks.append(.checkbox(lineIndex: i, done: done, text: text))
+                blocks.append(.checkbox(lineIndex: i, indentLevel: indent_level, done: done, text: text))
                 i += 1
                 continue
             }
@@ -442,7 +452,7 @@ final class DashboardPageController: NSObject {
                 let kw = ns.substring(with: pm.range(at: 1)).lowercased()
                 let done = (kw == "done")
                 let text = ns.substring(with: pm.range(at: 2)).trimmingCharacters(in: .whitespaces)
-                blocks.append(.checkbox(lineIndex: i, done: done, text: text))
+                blocks.append(.checkbox(lineIndex: i, indentLevel: indent_level, done: done, text: text))
                 i += 1
                 continue
             }
@@ -893,8 +903,7 @@ final class DashboardPageController: NSObject {
 
     private func makeDetailsCard(
         summary: String,
-        body: String,
-        onToggleCheckbox: @escaping (Int) -> Void
+        body: String
     ) -> NSBox {
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -902,7 +911,7 @@ final class DashboardPageController: NSObject {
         stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
 
-        let bodyStack = buildMarkdownDocumentStack(markdown: body, placeholder: "", onToggleCheckbox: onToggleCheckbox)
+        let bodyStack = buildMarkdownDocumentStack(markdown: body, placeholder: "")
         bodyStack.isHidden = true
 
         var isExpanded = false
@@ -1196,8 +1205,7 @@ final class DashboardPageController: NSObject {
 
     private func buildMarkdownDocumentStack(
         markdown: String,
-        placeholder: String,
-        onToggleCheckbox: @escaping (Int) -> Void
+        placeholder: String
     ) -> NSStackView {
         let doc = NSStackView()
         doc.orientation = .vertical
@@ -1212,6 +1220,7 @@ final class DashboardPageController: NSObject {
             return doc
         }
 
+        let parsedCheckboxes = Dictionary(uniqueKeysWithValues: parsePlanCheckboxLines(from: markdown).map { ($0.lineIndex, $0) })
         let blocks = parseMarkdownUIBlocks(markdown)
         for block in blocks {
             switch block {
@@ -1220,23 +1229,71 @@ final class DashboardPageController: NSObject {
                 doc.addArrangedSubview(lbl)
                 lbl.widthAnchor.constraint(equalTo: doc.widthAnchor).isActive = true
 
-            case .checkbox(let lineIndex, let done, let text):
+            case .checkbox(let lineIndex, let rawIndent, let done, let text):
+                let parsedMeta = parsedCheckboxes[lineIndex]
+                let indent_level = parsedMeta?.indentLevel ?? rawIndent
+                let hier_id = parsedMeta?.hierarchicalId ?? ""
+
                 let row = NSStackView()
                 row.orientation = .horizontal
                 row.alignment = .centerY
                 row.spacing = 8
+                row.edgeInsets = NSEdgeInsets(top: 0, left: CGFloat(indent_level) * 24.0, bottom: 0, right: 0)
 
-                let chk = ActionButton(checkboxWithTitle: "", target: nil, action: nil)
-                chk.state = done ? .on : .off
-                chk.onAction = {
-                    onToggleCheckbox(lineIndex)
+                // Visual vertical step-connector bar for nested sub-steps (1 -> 1.1 -> 1.1.1)
+                if indent_level > 0 {
+                    let guide_bar = NSView()
+                    guide_bar.wantsLayer = true
+                    guide_bar.layer?.cornerRadius = 1
+                    guide_bar.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.32).cgColor
+                    guide_bar.translatesAutoresizingMaskIntoConstraints = false
+                    guide_bar.widthAnchor.constraint(equalToConstant: 2).isActive = true
+                    guide_bar.heightAnchor.constraint(equalToConstant: 16).isActive = true
+                    row.addArrangedSubview(guide_bar)
                 }
-                chk.target = chk
-                chk.action = #selector(ActionButton.triggerAction)
-                row.addArrangedSubview(chk)
+
+                // Pure read-only status indicator (steps are mutated strictly via AI actions)
+                let iconName = done ? "checkmark.circle.fill" : "circle"
+                let iconColor: NSColor = done ? .systemGreen : .tertiaryLabelColor
+                if let statusImg = makeSymbol(iconName, pointSize: indent_level >= 2 ? 12.5 : 14, weight: .medium, color: iconColor) {
+                    let iv = NSImageView(image: statusImg)
+                    iv.translatesAutoresizingMaskIntoConstraints = false
+                    iv.widthAnchor.constraint(equalToConstant: 16).isActive = true
+                    iv.heightAnchor.constraint(equalToConstant: 16).isActive = true
+                    row.addArrangedSubview(iv)
+                }
+
+                if !hier_id.isEmpty {
+                    let idBox = NSBox()
+                    idBox.boxType = .custom
+                    idBox.cornerRadius = 4
+                    idBox.borderWidth = 0
+                    idBox.contentViewMargins = .zero
+                    idBox.fillColor = NSColor.labelColor.withAlphaComponent(done ? 0.04 : 0.07)
+                    let idLbl = NSTextField(labelWithString: hier_id)
+                    idLbl.font = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+                    idLbl.textColor = done ? .tertiaryLabelColor : .secondaryLabelColor
+                    idLbl.translatesAutoresizingMaskIntoConstraints = false
+                    if let ic = idBox.contentView {
+                        ic.addSubview(idLbl)
+                        NSLayoutConstraint.activate([
+                            idLbl.topAnchor.constraint(equalTo: ic.topAnchor, constant: 1.5),
+                            idLbl.bottomAnchor.constraint(equalTo: ic.bottomAnchor, constant: -1.5),
+                            idLbl.leadingAnchor.constraint(equalTo: ic.leadingAnchor, constant: 5),
+                            idLbl.trailingAnchor.constraint(equalTo: ic.trailingAnchor, constant: -5)
+                        ])
+                    }
+                    row.addArrangedSubview(idBox)
+                }
+
+                let extracted_duration = extract_plan_duration_from_title(text)
+                var display_text = parsedMeta?.title ?? (extracted_duration.estimated_minutes > 0 ? extracted_duration.clean_title : text)
+                if let noteStr = parsedMeta?.note, !noteStr.isEmpty {
+                    display_text += " — *\(noteStr)*"
+                }
 
                 let lbl = NSTextField(wrappingLabelWithString: "")
-                let attr = NSMutableAttributedString(attributedString: renderAIMarkdown(text))
+                let attr = NSMutableAttributedString(attributedString: renderAIMarkdown(display_text))
                 if done {
                     attr.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: NSRange(location: 0, length: attr.length))
                 }
@@ -1245,6 +1302,30 @@ final class DashboardPageController: NSObject {
                 lbl.isSelectable = true
                 lbl.setContentCompressionResistancePriority(.init(1), for: .horizontal)
                 row.addArrangedSubview(lbl)
+
+                let durMinutes = parsedMeta?.estimatedMinutes ?? extracted_duration.estimated_minutes
+                if durMinutes > 0 {
+                    let dur_box = NSBox()
+                    dur_box.boxType = .custom
+                    dur_box.cornerRadius = 4
+                    dur_box.borderWidth = 0
+                    dur_box.contentViewMargins = .zero
+                    dur_box.fillColor = (done ? NSColor.secondaryLabelColor : NSColor.controlAccentColor).withAlphaComponent(0.13)
+                    let dur_lbl = NSTextField(labelWithString: "~\(format_plan_duration_label(durMinutes))")
+                    dur_lbl.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+                    dur_lbl.textColor = done ? .tertiaryLabelColor : .controlAccentColor
+                    dur_lbl.translatesAutoresizingMaskIntoConstraints = false
+                    if let dc = dur_box.contentView {
+                        dc.addSubview(dur_lbl)
+                        NSLayoutConstraint.activate([
+                            dur_lbl.topAnchor.constraint(equalTo: dc.topAnchor, constant: 2),
+                            dur_lbl.bottomAnchor.constraint(equalTo: dc.bottomAnchor, constant: -2),
+                            dur_lbl.leadingAnchor.constraint(equalTo: dc.leadingAnchor, constant: 5),
+                            dur_lbl.trailingAnchor.constraint(equalTo: dc.trailingAnchor, constant: -5)
+                        ])
+                    }
+                    row.addArrangedSubview(dur_box)
+                }
 
                 doc.addArrangedSubview(row)
                 row.widthAnchor.constraint(equalTo: doc.widthAnchor).isActive = true
@@ -1270,7 +1351,7 @@ final class DashboardPageController: NSObject {
                 card.widthAnchor.constraint(equalTo: doc.widthAnchor).isActive = true
 
             case .details(let summary, let body):
-                let card = makeDetailsCard(summary: summary, body: body, onToggleCheckbox: onToggleCheckbox)
+                let card = makeDetailsCard(summary: summary, body: body)
                 doc.addArrangedSubview(card)
                 card.widthAnchor.constraint(equalTo: doc.widthAnchor).isActive = true
 
@@ -1295,48 +1376,6 @@ final class DashboardPageController: NSObject {
         return doc
     }
 
-    private func buildInsertElementButton(for editor: AutoSizingMarkdownTextView) -> NSPopUpButton {
-        let popup = NSPopUpButton(frame: .zero, pullsDown: true)
-        popup.controlSize = .small
-        popup.addItem(withTitle: L10n.t("+ Insert UI", "+ Insérer UI"))
-
-        let templates: [(String, String)] = [
-            (L10n.t("KPI Metric Grid", "Cartes KPI"), "\n```chart\n{\"type\":\"kpi\",\"data\":[{\"label\":\"Tasks Done\",\"value\":\"84%\",\"delta\":\"+14%\",\"color\":\"green\"},{\"label\":\"Latency\",\"value\":\"42ms\",\"delta\":\"-35%\",\"color\":\"blue\"},{\"label\":\"Risk\",\"value\":\"Low\",\"delta\":\"Safe\",\"color\":\"teal\"}]}\n```\n"),
-            (L10n.t("Bar Chart", "Graphique en barres"), "\n```chart\n{\"type\":\"bar\",\"title\":\"Effort by Module\",\"unit\":\"h\",\"data\":[{\"label\":\"API\",\"value\":12},{\"label\":\"UI\",\"value\":18},{\"label\":\"Tests\",\"value\":9},{\"label\":\"Docs\",\"value\":5}]}\n```\n"),
-            (L10n.t("Line / Area Chart", "Courbe / Aire"), "\n```chart\n{\"type\":\"area\",\"title\":\"Velocity Over Sprints\",\"unit\":\" pts\",\"labels\":[\"S1\",\"S2\",\"S3\",\"S4\",\"S5\"],\"series\":[{\"name\":\"Planned\",\"values\":[18,22,25,28,30],\"color\":\"blue\"},{\"name\":\"Delivered\",\"values\":[15,21,24,29,34],\"color\":\"green\"}]}\n```\n"),
-            (L10n.t("Donut Chart", "Graphique anneau"), "\n```chart\n{\"type\":\"donut\",\"title\":\"Scope Breakdown\",\"data\":[{\"label\":\"Core\",\"value\":45},{\"label\":\"UI\",\"value\":30},{\"label\":\"Tests\",\"value\":25}]}\n```\n"),
-            (L10n.t("Progress Bars", "Barres de progression"), "\n```chart\n{\"type\":\"progress\",\"title\":\"Milestone Readiness\",\"data\":[{\"label\":\"Backend\",\"value\":90,\"max\":100,\"color\":\"green\"},{\"label\":\"Dashboard\",\"value\":70,\"max\":100,\"color\":\"blue\"},{\"label\":\"QA\",\"value\":40,\"max\":100,\"color\":\"orange\"}]}\n```\n"),
-            (L10n.t("Radar Comparison", "Graphique radar"), "\n```chart\n{\"type\":\"radar\",\"title\":\"Architecture Trade-offs\",\"labels\":[\"Speed\",\"Safety\",\"UX\",\"Simplicity\",\"Scale\"],\"series\":[{\"name\":\"Current\",\"values\":[6,7,6,8,5],\"color\":\"orange\"},{\"name\":\"Proposed\",\"values\":[9,9,9,8,8],\"color\":\"blue\"}]}\n```\n"),
-            (L10n.t("Mermaid Flowchart", "Graphe Mermaid"), "\n```mermaid\nflowchart TD\n    subgraph Client\n        A[User Copy] --> B{Has @@?}\n    end\n    subgraph Router\n        B -->|Yes| C[Run Action]\n        B -->|No| D[Ignore]\n    end\n```\n"),
-            (L10n.t("Mermaid Gantt Roadmap", "Feuille de route Gantt"), "\n```mermaid\ngantt\n    title Delivery Timeline\n    section Foundation\n    Data Model :done, t1, 0, 2\n    Storage :active, t2, 2, 2\n    section UI\n    Charts :t3, 3, 3\n```\n"),
-            (L10n.t("Mermaid Quadrant Matrix", "Matrice 2x2 Quadrant"), "\n```mermaid\nquadrantChart\n    title Impact vs Effort\n    x-axis Low Effort --> High Effort\n    y-axis Low Impact --> High Impact\n    quadrant-1 Strategic\n    quadrant-2 Quick Wins\n    quadrant-3 Fill-ins\n    quadrant-4 Defer\n    Charts: [0.35, 0.85]\n    Dark Mode: [0.20, 0.72]\n    Refactor: [0.78, 0.65]\n```\n"),
-            (L10n.t("Mermaid Mindmap", "Carte mentale Mindmap"), "\n```mermaid\nmindmap\n  root((Plan))\n    Architecture\n      File Storage\n      Migrations\n    Visuals\n      Charts\n      Mermaid\n```\n"),
-            (L10n.t("Sequence Diagram", "Diagramme de séquence"), "\n```mermaid\nsequenceDiagram\n    User->>AI: Share Plan\n    AI-->>ClipDump: @@plan-replace\n```\n"),
-            (L10n.t("Checkbox Item", "Case à cocher"), "\n- [ ] Task item\n"),
-            (L10n.t("Runnable Script (▶)", "Script exécutable (▶)"), "\n```zsh\necho \"Hello from Clip Dump\"\n```\n"),
-            (L10n.t("Action Buttons Strip", "Barre de boutons"), "\n```actions\nRun Tests | cmd: swift test\nOpen Terminal | term: ls -la\nCopy Tag | copy: ## @@resume\n```\n"),
-            (L10n.t("Collapsible Details", "Section repliable"), "\n<details>\n<summary>More details</summary>\n\nHidden notes or checklist here.\n</details>\n"),
-            (L10n.t("Note / Tip Callout", "Encadré Note / Astuce"), "\n> [!TIP]\n> Key note or takeaway here.\n"),
-            (L10n.t("Markdown Table", "Tableau Markdown"), "\n| Item | Status |\n| --- | --- |\n| Step 1 | Ready |\n")
-        ]
-
-        for (title, snippet) in templates {
-            let item = NSMenuItem(title: title, action: #selector(onInsertUITemplate(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = (editor, snippet)
-            popup.menu?.addItem(item)
-        }
-        return popup
-    }
-
-    @objc private func onInsertUITemplate(_ sender: NSMenuItem) {
-        guard let pair = sender.representedObject as? (AutoSizingMarkdownTextView, String) else { return }
-        let editor = pair.0
-        let snippet = pair.1
-        editor.window?.makeFirstResponder(editor)
-        editor.insertText(snippet, replacementRange: editor.selectedRange())
-    }
-
     private func buildPlansSection(root: URL, fullMode: Bool) {
         let allPlans = PlanStore.shared.plans(for: root.path)
         let selectedPlan = PlanStore.shared.activePlan(for: root.path)
@@ -1346,7 +1385,7 @@ final class DashboardPageController: NSObject {
         hdrRow.alignment = .centerY
         hdrRow.spacing = 8
 
-        let hdrLbl = NSTextField(labelWithString: L10n.t("Plan", "Plan"))
+        let hdrLbl = NSTextField(labelWithString: L10n.t("Goal", "Objectif"))
         hdrLbl.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
         hdrLbl.textColor = .secondaryLabelColor
         hdrRow.addArrangedSubview(hdrLbl)
@@ -1356,7 +1395,7 @@ final class DashboardPageController: NSObject {
             planPopup.controlSize = .small
             planPopup.setContentCompressionResistancePriority(.init(1), for: .horizontal)
             for p in allPlans {
-                let title = p.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Plan" : p.title
+                let title = p.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Goal" : p.title
                 let prog = p.tasks.isEmpty ? "" : " (\(p.doneCount)/\(p.tasks.count))"
                 let item = NSMenuItem(title: "\(title)\(prog)", action: nil, keyEquivalent: "")
                 item.representedObject = p.id
@@ -1384,15 +1423,11 @@ final class DashboardPageController: NSObject {
         }
         plansLocBtn.isBordered = false
         plansLocBtn.toolTip = L10n.t(
-            "Open this project's Plans folder in Finder (configure in Settings)",
-            "Ouvrir le dossier des Plans dans le Finder (configurable dans Réglages)"
+            "Open this folder's Goals directory in Finder (configure in Settings)",
+            "Ouvrir le dossier des Objectifs dans le Finder (configurable dans Réglages)"
         )
         hdrRow.addArrangedSubview(plansLocBtn)
 
-        let newPlanBtn = makeActionButton(L10n.t("New Plan", "Nouveau"), symbol: "plus", controlSize: .small) { [weak self] in
-            self?.promptNewPlan(root: root)
-        }
-        hdrRow.addArrangedSubview(newPlanBtn)
         stack.addArrangedSubview(hdrRow)
         hdrRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
 
@@ -1403,8 +1438,8 @@ final class DashboardPageController: NSObject {
             emptyCol.spacing = 8
             emptyCol.edgeInsets = NSEdgeInsets(top: 10, left: 2, bottom: 10, right: 2)
             let msg = NSTextField(wrappingLabelWithString: L10n.t(
-                "No plan yet. Ask an AI to share one using `## @@plan: <Title>`, or click New to start writing freely.",
-                "Aucun plan pour l'instant. Demandez à une IA avec `## @@plan: <Titre>`, ou cliquez sur Nouveau pour écrire librement."
+                "No goal yet. Ask an AI to create one using `## @@goal: <Title>` (or `## @@plan: <Title>`).",
+                "Aucun objectif pour l'instant. Demandez à une IA avec `## @@goal: <Titre>` (ou `## @@plan: <Titre>`)."
             ))
             msg.font = NSFont.systemFont(ofSize: 13)
             msg.textColor = .secondaryLabelColor
@@ -1426,44 +1461,17 @@ final class DashboardPageController: NSObject {
         pTop.alignment = .centerY
         pTop.spacing = 8
 
-        let isEditingProse = (editingPlanId == plan.id)
-        let displayTitle = plan.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Plan" : plan.title
-        let pTitle = EditableTitleField(labelWithString: displayTitle)
+        let displayTitle = plan.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Goal" : plan.title
+        let pTitle = NSTextField(labelWithString: displayTitle)
         pTitle.font = NSFont.systemFont(ofSize: 19, weight: .bold)
         pTitle.textColor = .labelColor
-        pTitle.placeholderString = L10n.t("Plan title…", "Titre du plan…")
+        pTitle.isEditable = false
+        pTitle.isSelectable = true
         pTitle.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        if isEditingProse {
-            pTitle.enableLiveSave { newTitle in
-                let latestContent = PlanStore.shared.allPlans.first(where: { $0.id == plan.id })?.content ?? plan.content
-                PlanStore.shared.updateDocumentDirect(planId: plan.id, title: newTitle, content: latestContent)
-            }
-        } else {
-            pTitle.isEditable = false
-            pTitle.isSelectable = true
-        }
         pTop.addArrangedSubview(pTitle)
 
         let pSp = NSView(); pSp.setContentHuggingPriority(.init(1), for: .horizontal)
         pTop.addArrangedSubview(pSp)
-
-        let editToggleBtn = makeActionButton(
-            isEditingProse ? L10n.t("Done", "Terminer") : L10n.t("Edit", "Modifier"),
-            symbol: isEditingProse ? "checkmark" : "square.and.pencil",
-            controlSize: .small
-        ) { [weak self] in
-            if self?.editingPlanId == plan.id {
-                self?.editingPlanId = nil
-            } else {
-                self?.editingPlanId = plan.id
-            }
-            self?.reload(force: true)
-        }
-        editToggleBtn.isBordered = isEditingProse
-        editToggleBtn.toolTip = isEditingProse
-            ? L10n.t("Finish editing", "Terminer la modification")
-            : L10n.t("Edit plan", "Modifier le plan")
-        pTop.addArrangedSubview(editToggleBtn)
 
         let copyPlanBtn = makeActionButton(L10n.t("Copy for AI", "Copier pour IA"), symbol: "doc.on.clipboard", controlSize: .small) { [weak self] in
             let latest = PlanStore.shared.allPlans.first(where: { $0.id == plan.id }) ?? plan
@@ -1478,33 +1486,11 @@ final class DashboardPageController: NSObject {
         copyPlanBtn.isBordered = false
         pTop.addArrangedSubview(copyPlanBtn)
 
-        let saveDocBtn = makeActionButton("", symbol: "doc.badge.plus", controlSize: .small) { [weak self] in
-            let latest = PlanStore.shared.allPlans.first(where: { $0.id == plan.id }) ?? plan
-            let docsFolder = sanitizeDocsFolder(WorkspaceStore.shared.effectiveSettings(for: root).docsFolderName)
-            let slug = latest.title.lowercased()
-                .replacingOccurrences(of: #"[^a-z0-9]+"#, with: "-", options: .regularExpression)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-            let rel = "\(docsFolder)/\(slug.isEmpty ? "plan" : slug).md"
-            let target = root.appendingPathComponent(rel)
-            _ = writeFile(target: target, rel: rel, content: PlanStore.shared.exportPlanForAI(latest) + "\n", info: "from-plan", dryRun: false)
-            self?.menuController?.setRouterState(.success, holdDuration: 1.2)
-        }
-        saveDocBtn.isBordered = false
-        saveDocBtn.toolTip = L10n.t("Save plan to docs/", "Enregistrer dans docs/")
-        pTop.addArrangedSubview(saveDocBtn)
-
-        let delPlanBtn = makeActionButton("", symbol: "trash", controlSize: .small) { [weak self] in
-            self?.editingPlanId = nil
-            PlanStore.shared.deletePlan(planId: plan.id)
-        }
-        delPlanBtn.isBordered = false
-        delPlanBtn.toolTip = L10n.t("Delete plan", "Supprimer le plan")
-        pTop.addArrangedSubview(delPlanBtn)
-
         docStack.addArrangedSubview(pTop)
         pTop.widthAnchor.constraint(equalTo: docStack.widthAnchor).isActive = true
 
-        let tasksMeta = plan.tasks.isEmpty ? "" : " · \(plan.doneCount)/\(plan.tasks.count) \(L10n.t("done", "terminées"))"
+        let rem_label = plan.remainingMinutes > 0 ? " · ~\(format_plan_duration_label(plan.remainingMinutes)) \(L10n.t("left", "restant"))" : ""
+        let tasksMeta = plan.tasks.isEmpty ? "" : " · \(plan.doneCount)/\(plan.tasks.count) \(L10n.t("done", "terminées"))\(rem_label)"
         let metaStr = "\(plan.authorAI.isEmpty ? "AI" : plan.authorAI) · \(relativeTimeString(from: plan.updatedAt))\(tasksMeta)"
         let pMeta = NSTextField(labelWithString: metaStr)
         pMeta.font = NSFont.systemFont(ofSize: 11)
@@ -1538,38 +1524,13 @@ final class DashboardPageController: NSObject {
             barTrack.widthAnchor.constraint(equalTo: docStack.widthAnchor).isActive = true
         }
 
-        // Native Markdown UI blocks (Mermaid graphs, interactive checkboxes, callouts, tables, prose)
-        if isEditingProse {
-            let editor = AutoSizingMarkdownTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 80))
-            editor.translatesAutoresizingMaskIntoConstraints = false
-            editor.setMarkdownText(plan.content)
-            editor.onDebouncedEdit = { updatedText in
-                PlanStore.shared.updateDocumentDirect(planId: plan.id, title: nil, content: updatedText)
-            }
-            let insertRow = NSStackView()
-            insertRow.orientation = .horizontal
-            insertRow.alignment = .centerY
-            insertRow.addArrangedSubview(buildInsertElementButton(for: editor))
-            let iSp = NSView(); iSp.setContentHuggingPriority(.init(1), for: .horizontal)
-            insertRow.addArrangedSubview(iSp)
-            docStack.addArrangedSubview(insertRow)
-            insertRow.widthAnchor.constraint(equalTo: docStack.widthAnchor).isActive = true
-
-            docStack.addArrangedSubview(editor)
-            editor.widthAnchor.constraint(equalTo: docStack.widthAnchor).isActive = true
-            DispatchQueue.main.async {
-                editor.window?.makeFirstResponder(editor)
-            }
-        } else {
-            let renderedStack = buildMarkdownDocumentStack(
-                markdown: plan.content,
-                placeholder: L10n.t("Empty plan - click Edit to start writing.", "Plan vide - cliquez sur Modifier pour écrire.")
-            ) { lineIndex in
-                PlanStore.shared.toggleCheckboxLine(planId: plan.id, lineIndex: lineIndex)
-            }
-            docStack.addArrangedSubview(renderedStack)
-            renderedStack.widthAnchor.constraint(equalTo: docStack.widthAnchor).isActive = true
-        }
+        // Read-only Markdown UI blocks (Mermaid graphs, hierarchical steps, callouts, tables, prose)
+        let renderedStack = buildMarkdownDocumentStack(
+            markdown: plan.content,
+            placeholder: L10n.t("Empty goal — ask an AI to add steps with `## @@goal-tasks`.", "Objectif vide — demandez à une IA d'ajouter des étapes avec `## @@goal-tasks`.")
+        )
+        docStack.addArrangedSubview(renderedStack)
+        renderedStack.widthAnchor.constraint(equalTo: docStack.widthAnchor).isActive = true
 
         stack.addArrangedSubview(docStack)
         docStack.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
@@ -1595,55 +1556,14 @@ final class DashboardPageController: NSObject {
         }
     }
 
-    private func promptNewPlan(root: URL) {
-        let alert = NSAlert()
-        alert.messageText = L10n.t("Create New Plan", "Créer un nouveau plan")
-        alert.informativeText = L10n.t("Enter a plan title and tasks (one per line).", "Entrez un titre et les tâches (une par ligne).")
-
-        let acc = NSStackView(frame: NSRect(x: 0, y: 0, width: 340, height: 150))
-        acc.orientation = .vertical
-        acc.spacing = 8
-        let titleF = NSTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
-        titleF.placeholderString = L10n.t("Plan title…", "Titre du plan…")
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 340, height: 110))
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        let tv = NSTextView(frame: NSRect(x: 0, y: 0, width: 336, height: 106))
-        tv.isRichText = false
-        tv.font = NSFont.systemFont(ofSize: 12)
-        scroll.documentView = tv
-        acc.addArrangedSubview(titleF)
-        acc.addArrangedSubview(scroll)
-        alert.accessoryView = acc
-        alert.addButton(withTitle: L10n.t("Create Plan", "Créer"))
-        alert.addButton(withTitle: L10n.t("Cancel", "Annuler"))
-
-        if alert.runModal() == .alertFirstButtonReturn {
-            let items = tv.string.components(separatedBy: "\n")
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .map { ($0, false) }
-            _ = PlanStore.shared.upsertPlan(
-                projectPath: root.path,
-                title: titleF.stringValue,
-                goal: "",
-                items: items,
-                authorAI: "You",
-                append: false
-            )
-        }
-    }
-
     @objc private func onProjectChanged(_ sender: NSPopUpButton) {
         guard let id = sender.selectedItem?.representedObject as? String else { return }
-        editingPlanId = nil
         menuController?.switchWorkspace(id: id)
     }
 
     @objc private func onSelectedPlanChanged(_ sender: NSPopUpButton) {
         guard let id = sender.selectedItem?.representedObject as? String,
               let root = menuController?.root else { return }
-        editingPlanId = nil
         PlanStore.shared.selectPlan(id: id, for: root.path)
     }
 }
