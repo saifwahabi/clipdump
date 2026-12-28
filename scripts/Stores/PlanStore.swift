@@ -9,8 +9,10 @@ struct PlanTask: Codable, Equatable {
     var updatedAt: Date
     var group: String
     var lineIndex: Int
+    var indentLevel: Int
+    var estimatedMinutes: Int
 
-    init(id: String, title: String, done: Bool, note: String, assignedAI: String, updatedAt: Date, group: String = "", lineIndex: Int = -1) {
+    init(id: String, title: String, done: Bool, note: String, assignedAI: String, updatedAt: Date, group: String = "", lineIndex: Int = -1, indentLevel: Int = 0, estimatedMinutes: Int = 0) {
         self.id = id
         self.title = title
         self.done = done
@@ -19,6 +21,8 @@ struct PlanTask: Codable, Equatable {
         self.updatedAt = updatedAt
         self.group = group
         self.lineIndex = lineIndex
+        self.indentLevel = indentLevel
+        self.estimatedMinutes = estimatedMinutes
     }
 
     init(from decoder: Decoder) throws {
@@ -31,6 +35,8 @@ struct PlanTask: Codable, Equatable {
         self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
         self.group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
         self.lineIndex = try c.decodeIfPresent(Int.self, forKey: .lineIndex) ?? -1
+        self.indentLevel = try c.decodeIfPresent(Int.self, forKey: .indentLevel) ?? 0
+        self.estimatedMinutes = try c.decodeIfPresent(Int.self, forKey: .estimatedMinutes) ?? 0
     }
 }
 
@@ -48,6 +54,7 @@ struct ProjectPlan: Codable, Equatable {
     var isArchived: Bool
 
     var doneCount: Int { tasks.filter { $0.done }.count }
+    var remainingMinutes: Int { tasks.filter { !$0.done }.reduce(0) { $0 + max(0, $1.estimatedMinutes) } }
 
     init(
         id: String,
@@ -700,7 +707,9 @@ final class PlanStore {
                     assignedAI: match.assignedAI,
                     updatedAt: (match.done == cb.done && (cb.note.isEmpty || match.note == cb.note)) ? match.updatedAt : now,
                     group: cb.group,
-                    lineIndex: cb.lineIndex
+                    lineIndex: cb.lineIndex,
+                    indentLevel: cb.indentLevel,
+                    estimatedMinutes: cb.estimatedMinutes
                 ))
             } else {
                 updatedTasks.append(PlanTask(
@@ -711,7 +720,9 @@ final class PlanStore {
                     assignedAI: defaultAI,
                     updatedAt: now,
                     group: cb.group,
-                    lineIndex: cb.lineIndex
+                    lineIndex: cb.lineIndex,
+                    indentLevel: cb.indentLevel,
+                    estimatedMinutes: cb.estimatedMinutes
                 ))
             }
         }
@@ -776,10 +787,11 @@ final class PlanStore {
         return hitSet.sorted()
     }
 
-    private func renderCheckboxLine(prefix: String, done: Bool, title: String, note: String) -> String {
+    private func renderCheckboxLine(prefix: String, done: Bool, title: String, estimatedMinutes: Int = 0, note: String) -> String {
         let p = prefix.isEmpty ? "- " : prefix
+        let durPart = estimatedMinutes > 0 ? " ~\(format_plan_duration_label(estimatedMinutes))" : ""
         let notePart = note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : " - *\(note.trimmingCharacters(in: .whitespacesAndNewlines))*"
-        return "\(p)[\(done ? "x" : " ")] \(title.trimmingCharacters(in: .whitespacesAndNewlines))\(notePart)"
+        return "\(p)[\(done ? "x" : " ")] \(title.trimmingCharacters(in: .whitespacesAndNewlines))\(durPart)\(notePart)"
     }
 
     private func findGroupHeadingIndex(in lines: [String], groupName: String) -> Int? {
@@ -864,7 +876,7 @@ final class PlanStore {
                 let cb = checkboxes[ti]
                 if cb.done == done { continue }
                 let oldLine = lines[cb.lineIndex]
-                let newLine = renderCheckboxLine(prefix: cb.prefix, done: done, title: cb.title, note: cb.note)
+                let newLine = renderCheckboxLine(prefix: cb.prefix, done: done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                 lines[cb.lineIndex] = newLine
                 beforeSnips.append("T\(ti + 1): \(oldLine)")
                 afterSnips.append("T\(ti + 1): \(newLine)")
@@ -969,7 +981,7 @@ final class PlanStore {
                 if lowRaw == "done-all" || lowRaw == "check-all" {
                     let cbs = parsePlanCheckboxLines(from: lines.joined(separator: "\n"))
                     for cb in cbs where !cb.done {
-                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: true, title: cb.title, note: cb.note)
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: true, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                         applied += 1
                     }
                     logLines.append("done-all (\(cbs.count))")
@@ -978,7 +990,7 @@ final class PlanStore {
                 if lowRaw == "todo-all" || lowRaw == "uncheck-all" {
                     let cbs = parsePlanCheckboxLines(from: lines.joined(separator: "\n"))
                     for cb in cbs where cb.done {
-                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: false, title: cb.title, note: cb.note)
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: false, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                         applied += 1
                     }
                     logLines.append("todo-all (\(cbs.count))")
@@ -1004,7 +1016,7 @@ final class PlanStore {
                     if hits.isEmpty { errs.append("no match for \(verb): \(arg)"); continue }
                     for ti in hits {
                         let cb = cbs[ti]
-                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: true, title: cb.title, note: cb.note)
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: true, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                         applied += 1
                     }
                     logLines.append("✓ \(arg) (\(hits.count))")
@@ -1013,7 +1025,7 @@ final class PlanStore {
                     if hits.isEmpty { errs.append("no match for \(verb): \(arg)"); continue }
                     for ti in hits {
                         let cb = cbs[ti]
-                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: false, title: cb.title, note: cb.note)
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: false, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                         applied += 1
                     }
                     logLines.append("○ \(arg) (\(hits.count))")
@@ -1022,7 +1034,7 @@ final class PlanStore {
                     if hits.isEmpty { errs.append("no match for toggle: \(arg)"); continue }
                     for ti in hits {
                         let cb = cbs[ti]
-                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: !cb.done, title: cb.title, note: cb.note)
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: !cb.done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                         applied += 1
                     }
                     logLines.append("⇄ \(arg) (\(hits.count))")
@@ -1031,7 +1043,7 @@ final class PlanStore {
                     if hits.isEmpty { errs.append("no tasks in group '\(arg)'"); continue }
                     for ti in hits {
                         let cb = cbs[ti]
-                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: true, title: cb.title, note: cb.note)
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: true, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                         applied += 1
                     }
                     logLines.append("✓ group:\(arg) (\(hits.count))")
@@ -1040,7 +1052,7 @@ final class PlanStore {
                     if hits.isEmpty { errs.append("no tasks in group '\(arg)'"); continue }
                     for ti in hits {
                         let cb = cbs[ti]
-                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: false, title: cb.title, note: cb.note)
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: false, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                         applied += 1
                     }
                     logLines.append("○ group:\(arg) (\(hits.count))")
@@ -1069,7 +1081,7 @@ final class PlanStore {
                     if hits.isEmpty { errs.append("no match for note: \(parts[0])"); continue }
                     for ti in hits {
                         let cb = cbs[ti]
-                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: cb.done, title: cb.title, note: parts[1])
+                        lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: cb.done, title: cb.title, estimatedMinutes: cb.estimatedMinutes, note: parts[1])
                         applied += 1
                     }
                     logLines.append("note \(parts[0])")
@@ -1079,7 +1091,7 @@ final class PlanStore {
                     let hits = resolveTaskIndices(in: cbs, rawRefs: parts[0])
                     guard let ti = hits.first else { errs.append("no match for rename: \(parts[0])"); continue }
                     let cb = cbs[ti]
-                    lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: cb.done, title: parts[1], note: cb.note)
+                    lines[cb.lineIndex] = renderCheckboxLine(prefix: cb.prefix, done: cb.done, title: parts[1], estimatedMinutes: cb.estimatedMinutes, note: cb.note)
                     logLines.append("rename \(parts[0]) -> \(parts[1])")
                     applied += 1
                 case "remove", "delete", "rm":
@@ -1542,7 +1554,8 @@ final class PlanStore {
         }
         lines.append("")
         if !plan.tasks.isEmpty {
-            lines.append("### Task Index (\(plan.doneCount)/\(plan.tasks.count) done)")
+            let rem_str = plan.remainingMinutes > 0 ? " · ~\(format_plan_duration_label(plan.remainingMinutes)) left" : ""
+            lines.append("### Task Index (\(plan.doneCount)/\(plan.tasks.count) done\(rem_str))")
             var groupOrder: [String] = []
             var groupStats: [String: (done: Int, total: Int)] = [:]
             for t in plan.tasks {
@@ -1559,13 +1572,15 @@ final class PlanStore {
                 lines.append(gSummary)
             }
             for t in plan.tasks {
+                let indent_pad = String(repeating: "  ", count: max(0, t.indentLevel))
+                let dur_tag = t.estimatedMinutes > 0 ? " `~\(format_plan_duration_label(t.estimatedMinutes))`" : ""
                 let gTag = t.group.isEmpty ? "" : " *[\(t.group)]*"
                 let noteTag = t.note.isEmpty ? "" : " — \(t.note)"
-                lines.append("- `\(t.id)` [\(t.done ? "x" : " ")] \(t.title)\(gTag)\(noteTag)")
+                lines.append("\(indent_pad)- `\(t.id)` [\(t.done ? "x" : " ")] \(t.title)\(dur_tag)\(gTag)\(noteTag)")
             }
             lines.append("")
         }
-        lines.append("> Fast Plan v2 actions: `## @@plan-check: \(plan.title) | T1, T3..T5` (or `group:<Name>`, `all`, title), `## @@plan-uncheck: \(plan.title) | <refs>`, `## @@plan-group: \(plan.title) | <Group>` (tasks below), `## @@plan-tasks: \(plan.title)` (`done:` / `todo:` / `toggle:` / `group:` / `add:` / `note:` / `rename:` / `remove:` / `done-group:` / `done-all`).")
+        lines.append("> Plan v2/v3 actions: `## @@plan-check: \(plan.title) | T1, T3..T5` (or `group:<Name>`, `all`, title), `## @@plan-uncheck: \(plan.title) | <refs>`, `## @@plan-group: \(plan.title) | <Group>`, `## @@plan-tasks: \(plan.title)`, `## @@plan-schedule: \(plan.title) [| timed|refs] [| range]`, `## @@plan-remind: \(plan.title) [| refs] [| list]`, `## @@plan-sync: \(plan.title)`.")
         lines.append("> Structural actions: `## @@plan: \(plan.title)` (create/update or `#append`), `## @@plan-replace: \(plan.title)`, `## @@plan-insert: \(plan.title) after <anchor>`, `## @@plan-move: \(plan.relPath) -> <new.md>`, `## @@plan-delete: \(plan.relPath)`, `## @@plan-tree`, `## @@plan-read`, `## @@plan-search: <query>`.")
         lines.append("> Visual blocks supported inside plans: ```` ```chart ```` JSON (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`), ```` ```mermaid ```` (`flowchart` with `subgraph`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`), `> [!NOTE]`/`[!TIP]`/`[!WARNING]`/`[!IDEA]` callouts, Markdown tables, and `- [ ]` checkboxes.")
         return lines.joined(separator: "\n")
