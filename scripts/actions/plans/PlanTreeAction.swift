@@ -1,11 +1,11 @@
 import Foundation
 
 enum PlanTreeAction: ClipDumpAction {
-    static let kind = "plan-tree"
-    static let aliases = ["plan-list", "plan-liste", "plans-tree", "plans-list", "plan-arbre", "goal-tree", "goals-tree", "goal-list", "goals-list", "objectif-arbre"]
-    static let group = "plans"
+    static let kind = "goal-tree"
+    static let aliases = ["goals-tree", "goal-list", "goals-list", "objectif-arbre", "plan-tree", "plan-list", "plan-liste", "plans-tree", "plans-list", "plan-arbre"]
+    static let group = "goals"
     static let isReadAction = true
-    static let usage = "@@plan-tree[: <q>]"
+    static let usage = "@@goal-tree[: <q>]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let treeText = PlanStore.shared.buildPlanTreeText(projectPath: ctx.root.path, filter: ctx.target)

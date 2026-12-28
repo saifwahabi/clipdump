@@ -1,11 +1,11 @@
 import Foundation
 
 enum PlanSearchAction: ClipDumpAction {
-    static let kind = "plan-search"
-    static let aliases = ["plan-grep", "plan-find", "plan-chercher", "plan-rechercher", "goal-search", "goal-find", "goal-grep", "objectif-chercher"]
-    static let group = "plans"
+    static let kind = "goal-search"
+    static let aliases = ["goal-find", "goal-grep", "objectif-chercher", "plan-search", "plan-grep", "plan-find", "plan-chercher", "plan-rechercher"]
+    static let group = "goals"
     static let isReadAction = true
-    static let usage = "@@plan-search: <pattern>"
+    static let usage = "@@goal-search: <pattern>"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let query = (ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest).trimmingCharacters(in: .whitespaces)

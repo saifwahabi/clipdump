@@ -1,11 +1,11 @@
 import Foundation
 
 enum PlanUnscheduleAction: ClipDumpAction {
-    static let kind = "plan-unschedule"
-    static let aliases = ["goal-unschedule", "plan-cal-clear", "goal-cal-clear"]
-    static let group = "plans"
+    static let kind = "goal-unschedule"
+    static let aliases = ["goal-cal-clear", "plan-unschedule", "plan-cal-clear"]
+    static let group = "goals"
     static let permission: AIPermissionCategory? = .calendarDelete
-    static let usage = "@@plan-unschedule: [Title] [| <refs|all>]"
+    static let usage = "@@goal-unschedule: [Title] [| <refs|all>]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let spec = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest

@@ -1,11 +1,11 @@
 import Foundation
 
 enum PlanRemindAction: ClipDumpAction {
-    static let kind = "plan-remind"
-    static let aliases = ["plan-reminders", "plan-rem", "plan-rappels", "goal-remind", "goal-reminders", "goal-rem", "goal-rappels"]
-    static let group = "plans"
+    static let kind = "goal-remind"
+    static let aliases = ["goal-reminders", "goal-rem", "goal-rappels", "plan-remind", "plan-reminders", "plan-rem", "plan-rappels"]
+    static let group = "goals"
     static let permission: AIPermissionCategory? = .remindersWrite
-    static let usage = "@@plan-remind: [Title] [| <refs|all>] [| <list>] [| <low|med|high>]"
+    static let usage = "@@goal-remind: [Title] [| <refs|leaves|all>] [| <list>] [| <low|med|high>]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let spec = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest

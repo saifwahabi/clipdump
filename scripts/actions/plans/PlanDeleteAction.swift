@@ -1,10 +1,10 @@
 import Foundation
 
 enum PlanDeleteAction: ClipDumpAction {
-    static let kind = "plan-delete"
-    static let aliases = ["plan-rm", "plan-remove", "plan-supprimer", "plan-effacer", "goal-delete", "goal-rm", "goal-remove"]
-    static let group = "plans"
-    static let usage = "@@plan-delete: <Title>"
+    static let kind = "goal-delete"
+    static let aliases = ["goal-rm", "goal-remove", "plan-delete", "plan-rm", "plan-remove", "plan-supprimer", "plan-effacer"]
+    static let group = "goals"
+    static let usage = "@@goal-delete: <Title>"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         if ctx.dryRun {

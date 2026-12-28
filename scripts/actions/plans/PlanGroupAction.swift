@@ -1,10 +1,10 @@
 import Foundation
 
 enum PlanGroupAction: ClipDumpAction {
-    static let kind = "plan-group"
-    static let aliases = ["plan-section", "plan-groupe", "goal-group", "goal-section", "goal-groupe"]
-    static let group = "plans"
-    static let usage = "@@plan-group: [Title] | <Group Name>"
+    static let kind = "goal-group"
+    static let aliases = ["goal-section", "goal-groupe", "plan-group", "plan-section", "plan-groupe"]
+    static let group = "goals"
+    static let usage = "@@goal-group: [Title] | <Group Name>"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let raw = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest

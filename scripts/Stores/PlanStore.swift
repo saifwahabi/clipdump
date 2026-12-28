@@ -1206,7 +1206,7 @@ final class PlanStore {
                 lines.append("- `\(t.id)` [ ] \(t.title)\(dur)\(grp)\(note)")
             }
             lines.append("")
-            lines.append("> Check off with `## @@plan-check: \(plan.title) | \(nextLeaves[0].id)` or start timer with `## @@plan-timer: \(plan.title) | \(nextLeaves[0].id)`.")
+            lines.append("> Check off with `## @@goal-check: \(plan.title) | \(nextLeaves[0].id)` or start timer with `## @@goal-timer: \(plan.title) | \(nextLeaves[0].id)`.")
         }
         return (true, plan.title, lines.joined(separator: "\n"), "")
     }

@@ -14,7 +14,7 @@ func saveUndoSnapshot(for fileURL: URL) -> String {
 func revertActivityAction(event: RouterEvent, action: RouterEventAction) -> (ok: Bool, message: String) {
     let root = URL(fileURLWithPath: event.projectPath).standardizedFileURL
     switch action.badge {
-    case "UPDATE", "DOCS", "PLAN":
+    case "UPDATE", "DOCS", "GOAL", "PLAN":
         guard !action.backupId.isEmpty else {
             return (false, L10n.t("No snapshot saved for this edit", "Aucun instantané enregistré pour cette modification"))
         }

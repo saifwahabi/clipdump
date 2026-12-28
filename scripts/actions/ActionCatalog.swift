@@ -12,7 +12,7 @@ struct ActionGroupMeta {
 enum ActionCatalog {
     static let groups: [ActionGroupMeta] = [
         ActionGroupMeta(id: "files",     titleEN: "Files & Docs",     titleFR: "Fichiers & Docs",   symbol: "doc.text.fill"),
-        ActionGroupMeta(id: "plans",     titleEN: "Goals & Plans",    titleFR: "Objectifs & Plans", symbol: "target"),
+        ActionGroupMeta(id: "goals",     titleEN: "Goals",            titleFR: "Objectifs",         symbol: "target"),
         ActionGroupMeta(id: "skills",    titleEN: "Skills Library",   titleFR: "Compétences",       symbol: "sparkles"),
         ActionGroupMeta(id: "shell",     titleEN: "Shell & Git",      titleFR: "Shell & Git",       symbol: "terminal.fill"),
         ActionGroupMeta(id: "calendar",  titleEN: "Calendar",         titleFR: "Calendrier",        symbol: "calendar"),
@@ -126,28 +126,28 @@ enum ActionCatalog {
         "terminal": "Open and run a command visibly inside Terminal, Ghostty, iTerm2, or Warp.",
         "git": "Run safe git inspection or commit subcommands (status, diff, log, branch, add, commit, checkpoint).",
 
-        // plans / goals (also callable via @@goal-*)
-        "plan-tree": "List all Markdown goals/plans in the active folder with completion progress [done/total] and author (alias: @@goal-tree).",
-        "plan-read": "Read one or all goals/plans with hierarchical Task Index (1, 1.1, 1.1.1), child progress, and ~duration rollups (alias: @@goal-read).",
-        "plan-next": "Return the next unchecked actionable leaf steps and remaining time for a goal/plan (alias: @@goal-next).",
-        "plan-search": "Regex-search across all goals/plans in the active folder (alias: @@goal-search).",
-        "plan": "Create or overwrite/append a rich Markdown goal/plan supporting nested checkboxes, ~durations, charts, mermaid, and callouts (alias: @@goal).",
-        "plan-check": "Check off steps by hierarchical ID (1, 1.1..1.4, 1.*), group:<Name>, or 'all' with #cascade & auto-parent sync (alias: @@goal-check).",
-        "plan-uncheck": "Uncheck completed steps by hierarchical ID, range, subtree, or group (alias: @@goal-uncheck).",
-        "plan-toggle": "Toggle [ ] / [x] state for matching steps with automatic parent progress sync (alias: @@goal-toggle).",
-        "plan-add": "Quickly add a top-level step or indented child step (under parent ID or group:<Name>) in one line (aliases: @@goal-add, @@goal-sub).",
-        "plan-group": "Add a new task group heading (or append tasks into an existing group) in one frame (alias: @@goal-group).",
-        "plan-tasks": "Token-minimal batch ops on hierarchical steps: done:, todo:, toggle:, done-tree:, sub:, after:, before:, indent:, outdent:, move:, time:, add:, note:, rename:, remove: (alias: @@goal-tasks).",
-        "plan-schedule": "Place unchecked timed leaf steps into real free Apple Calendar slots with prefer:/chunk:/buffer: and deduplication (alias: @@goal-schedule).",
-        "plan-unschedule": "Remove future Calendar blocks tagged for a goal/plan with calendar-undo.json backup (alias: @@goal-unschedule).",
-        "plan-remind": "Export unchecked leaf steps into Apple Reminders inheriting scheduled Calendar due dates (alias: @@goal-remind).",
-        "plan-sync": "Sync completed Apple Reminders (and optional #cal past blocks) back into [x] checkboxes (alias: @@goal-sync).",
-        "plan-timer": "Start a native Clip Dump countdown timer directly from a step's ~duration estimate (aliases: @@goal-timer, @@goal-focus).",
-        "plan-time-report": "Show remaining vs total estimated time and unestimated steps grouped by section (aliases: @@goal-time-report, @@goal-time).",
-        "plan-replace": "Patch prose or visual blocks inside a goal/plan using 'change this :' / 'to this :' blocks (alias: @@goal-replace).",
-        "plan-insert": "Insert Markdown content before or after a unique anchor inside a goal/plan (alias: @@goal-insert).",
-        "plan-move": "Rename or move a goal/plan Markdown file within the folder's plans directory (alias: @@goal-move).",
-        "plan-delete": "Move a goal/plan Markdown file to macOS Trash (alias: @@goal-delete).",
+        // goals (also callable via legacy @@plan-* aliases)
+        "goal-tree": "List all Markdown goals in the active folder with completion progress [done/total] and author.",
+        "goal-read": "Read one or all goals with hierarchical Step Index (1, 1.1, 1.1.1), child progress, and ~duration rollups.",
+        "goal-next": "Return the next unchecked actionable leaf steps and remaining time for a goal.",
+        "goal-search": "Regex-search across all goals in the active folder.",
+        "goal": "Create or overwrite/append a rich Markdown goal supporting nested checkboxes, ~durations, charts, mermaid, and callouts.",
+        "goal-check": "Check off steps by hierarchical ID (1, 1.1..1.4, 1.*), group:<Name>, or 'all' with #cascade & auto-parent sync.",
+        "goal-uncheck": "Uncheck completed steps by hierarchical ID, range, subtree, or group.",
+        "goal-toggle": "Toggle [ ] / [x] state for matching steps with automatic parent progress sync.",
+        "goal-add": "Quickly add a top-level step or indented child step (under parent ID or group:<Name>) in one line (alias: @@goal-sub).",
+        "goal-group": "Add a new step group heading (or append steps into an existing group) in one frame.",
+        "goal-tasks": "Token-minimal batch ops on hierarchical steps: done:, todo:, toggle:, done-tree:, sub:, after:, before:, indent:, outdent:, move:, time:, add:, note:, rename:, remove:.",
+        "goal-schedule": "Place unchecked timed leaf steps into real free Apple Calendar slots with prefer:/chunk:/buffer: and deduplication.",
+        "goal-unschedule": "Remove future Calendar blocks tagged for a goal with calendar-undo.json backup.",
+        "goal-remind": "Export unchecked leaf steps into Apple Reminders inheriting scheduled Calendar due dates.",
+        "goal-sync": "Sync completed Apple Reminders (and optional #cal past blocks) back into [x] checkboxes.",
+        "goal-timer": "Start a native Clip Dump countdown timer directly from a step's ~duration estimate (alias: @@goal-focus).",
+        "goal-time-report": "Show remaining vs total estimated time and unestimated steps grouped by section (alias: @@goal-time).",
+        "goal-replace": "Patch prose or visual blocks inside a goal using 'change this :' / 'to this :' blocks.",
+        "goal-insert": "Insert Markdown content before or after a unique anchor inside a goal.",
+        "goal-move": "Rename or move a goal Markdown file within the folder's goals directory.",
+        "goal-delete": "Move a goal Markdown file to macOS Trash.",
 
         // skills
         "skill-tree": "List all installed skills organized by folder with active/inactive badges.",
@@ -253,7 +253,7 @@ enum ActionCatalog {
         # CLIP DUMP ACTIONS CATALOG (\(ActionRegistry.all.count) actions)
         Source: dump-src
 
-        > Filter by group or inspect any action with `@@actions-read: <group|action>` (e.g. `@@actions-read: calendar` or `@@actions-read: plan-tasks`).
+        > Filter by group or inspect any action with `@@actions-read: <group|action>` (e.g. `@@actions-read: calendar` or `@@actions-read: goal-tasks`).
 
         \(sections.joined(separator: "\n\n"))
         """

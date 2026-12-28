@@ -1,10 +1,10 @@
 import Foundation
 
 enum PlanCreateAction: ClipDumpAction {
-    static let kind = "plan"
-    static let aliases = ["plan-create", "plan-new", "plan-write", "plan-full", "plan-creer", "plan-ecrire", "goal", "goal-create", "goal-new", "goal-write", "objectif", "roadmap", "checklist", "feuille-de-route"]
-    static let group = "plans"
-    static let usage = "@@plan: <Title> [#append]"
+    static let kind = "goal"
+    static let aliases = ["goal-create", "goal-new", "goal-write", "goal-full", "objectif", "plan", "plan-create", "plan-new", "plan-write", "plan-full", "plan-creer", "plan-ecrire", "roadmap", "checklist", "feuille-de-route"]
+    static let group = "goals"
+    static let usage = "@@goal: <Title> [#append]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let parsed = parsePlanItems(from: ctx.body)

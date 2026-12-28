@@ -35,7 +35,7 @@ func parseRest(kind: String, rawRest: String) -> (target: String, anchorMode: St
     var cleaned = cleanedNoTag.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
     if cleaned.hasPrefix("./") { cleaned = String(cleaned.dropFirst(2)) }
 
-    if kind == "plan-insert" {
+    if kind == "goal-insert" || kind == "plan-insert" {
         for (sep, mode) in [
             ("::after:", "after"), ("::apres:", "after"), ("::après:", "after"),
             ("::before:", "before"), ("::avant:", "before")
@@ -138,7 +138,7 @@ func extractFrames(root: URL, text: String, stamp: String, dryRun: Bool, source:
             endLine -= 1
         }
 
-        let preserveRules = ["full", "docs", "plan", "skill-create"].contains(h.kind)
+        let preserveRules = ["full", "docs", "goal", "plan", "skill-create"].contains(h.kind)
         var chunk = Array(lines[startLine..<endLine])
         while !chunk.isEmpty && chunk[0].trimmingCharacters(in: CharacterSet.whitespaces).isEmpty { chunk.removeFirst() }
         if !preserveRules {

@@ -1,10 +1,10 @@
 import Foundation
 
 enum PlanTimerAction: ClipDumpAction {
-    static let kind = "plan-timer"
-    static let aliases = ["goal-timer", "plan-focus", "goal-focus"]
-    static let group = "plans"
-    static let usage = "@@plan-timer: [Title] | <1.1.2|next> [| duration]"
+    static let kind = "goal-timer"
+    static let aliases = ["goal-focus", "plan-timer", "plan-focus"]
+    static let group = "goals"
+    static let usage = "@@goal-timer: [Title] | <1.1.2|next> [| duration]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let spec = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest

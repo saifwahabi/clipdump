@@ -1,10 +1,10 @@
 import Foundation
 
 enum PlanToggleAction: ClipDumpAction {
-    static let kind = "plan-toggle"
-    static let aliases = ["goal-toggle", "plan-flip", "goal-flip"]
-    static let group = "plans"
-    static let usage = "@@plan-toggle: [Title] | <1,1.1..1.4|group:Name|query>"
+    static let kind = "goal-toggle"
+    static let aliases = ["goal-flip", "plan-toggle", "plan-flip"]
+    static let group = "goals"
+    static let usage = "@@goal-toggle: [Title] | <1,1.1..1.4|group:Name|query>"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let raw = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest

@@ -655,7 +655,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                 status: "copied",
                 summary: "GOAL DUMP \(chosenPlans.count) goal(s) (~\(formatTokenCount(tokens)) tokens)",
                 actions: chosenPlans.map {
-                    RouterEventAction(badge: "DUMP", kind: "dump-plan", target: $0.title, detail: "copied to clipboard", ok: true)
+                    RouterEventAction(badge: "DUMP", kind: "dump-goal", target: $0.title, detail: "copied to clipboard", ok: true)
                 },
                 rawPreview: chosenPlans.map { $0.title }.joined(separator: "\n")
             ))

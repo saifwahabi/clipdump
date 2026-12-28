@@ -1,11 +1,11 @@
 import Foundation
 
 enum PlanReadAction: ClipDumpAction {
-    static let kind = "plan-read"
-    static let aliases = ["plan-fetch", "plan-view", "plan-status", "plan-lire", "plan-voir", "goal-read", "goal-view", "goal-status", "goal-fetch", "objectif-lire"]
-    static let group = "plans"
+    static let kind = "goal-read"
+    static let aliases = ["goal-view", "goal-status", "goal-fetch", "objectif-lire", "plan-read", "plan-fetch", "plan-view", "plan-status", "plan-lire", "plan-voir"]
+    static let group = "goals"
     static let isReadAction = true
-    static let usage = "@@plan-read[: <Title|all>]"
+    static let usage = "@@goal-read[: <Title|all>]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let query = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest

@@ -331,7 +331,7 @@ final class AboutPageController: NSObject {
 
         let groupOrder: [(id: String, titleEn: String, titleFr: String, sample: String)] = [
             ("files", "Code & Files (Read / Write / Patch / Undo)", "Code & Fichiers (Lire / Écrire / Patcher / Annuler)", "## @@read: scripts/actions/ActionRegistry.swift::outline"),
-            ("plans", "Goals & Hierarchical Steps (v3)", "Objectifs & Étapes Hiérarchiques (v3)", "## @@goal: Study Sprint"),
+            ("goals", "Goals & Hierarchical Steps (v3)", "Objectifs & Étapes Hiérarchiques (v3)", "## @@goal: Study Sprint"),
             ("shell", "Shell, Terminal & Git", "Commandes, Terminal & Git", "## @@command: git status -s #copy"),
             ("calendar", "Apple Calendar", "Calendrier Apple", "## @@calendar-free: tomorrow | 30 | 07:00-22:00"),
             ("reminders", "Apple Reminders", "Rappels Apple", "## @@reminders-read: today"),

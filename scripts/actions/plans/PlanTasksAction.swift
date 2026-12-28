@@ -1,10 +1,10 @@
 import Foundation
 
 enum PlanTasksAction: ClipDumpAction {
-    static let kind = "plan-tasks"
-    static let aliases = ["plan-task", "plan-batch", "plan-ops", "plan-taches", "goal-tasks", "goal-task", "goal-batch", "goal-ops", "objectif-taches"]
-    static let group = "plans"
-    static let usage = "@@plan-tasks[: Title] (done:/todo:/toggle:/done-tree:/sub:/after:/before:/indent:/outdent:/move:/time:/add:/note:/rename:/remove:/group:)"
+    static let kind = "goal-tasks"
+    static let aliases = ["goal-task", "goal-batch", "goal-ops", "objectif-taches", "plan-tasks", "plan-task", "plan-batch", "plan-ops", "plan-taches"]
+    static let group = "goals"
+    static let usage = "@@goal-tasks[: Title] (done:/todo:/toggle:/done-tree:/sub:/after:/before:/indent:/outdent:/move:/time:/add:/note:/rename:/remove:/group:)"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let title = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest

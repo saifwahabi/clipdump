@@ -1,10 +1,10 @@
 import Foundation
 
 enum PlanCheckAction: ClipDumpAction {
-    static let kind = "plan-check"
-    static let aliases = ["plan-tick", "plan-done", "plan-cocher", "goal-check", "goal-tick", "goal-done", "objectif-cocher"]
-    static let group = "plans"
-    static let usage = "@@plan-check: [Title] | <1,1.1..1.4|1.*|group:Name|all|query> [| note] [#cascade]"
+    static let kind = "goal-check"
+    static let aliases = ["goal-tick", "goal-done", "objectif-cocher", "plan-check", "plan-tick", "plan-done", "plan-cocher"]
+    static let group = "goals"
+    static let usage = "@@goal-check: [Title] | <1,1.1..1.4|1.*|group:Name|all|query> [| note] [#cascade]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let raw = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest

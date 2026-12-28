@@ -707,7 +707,7 @@ extension MainAppWindowController {
         case "SHORT":  return "✓ @@shortcut: \(action.target)"
         case "API":    return "✓ @@\(action.kind): \(action.target)"
         case "WS":     return "✓ @@ws: \(action.target)"
-        case "PLAN":   return "✓ @@\(action.kind): \(action.target)"
+        case "GOAL", "PLAN": return "✓ @@\(action.kind): \(action.target)"
         case "RESTORE": return "✓ @@restore: \(action.target)"
         case "ERROR":  return L10n.t("✖ Couldn't complete \(action.target): \(action.detail)", "✖ Échec pour \(action.target) : \(action.detail)")
         default:       return "• \(action.badge): \(action.target)"

@@ -1,11 +1,11 @@
 import Foundation
 
 enum PlanNextAction: ClipDumpAction {
-    static let kind = "plan-next"
-    static let aliases = ["goal-next", "plan-whats-next", "goal-whats-next"]
-    static let group = "plans"
+    static let kind = "goal-next"
+    static let aliases = ["goal-whats-next", "plan-next", "plan-whats-next"]
+    static let group = "goals"
     static let isReadAction = true
-    static let usage = "@@plan-next[: Title] [| count]"
+    static let usage = "@@goal-next[: Title] [| count]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let raw = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest

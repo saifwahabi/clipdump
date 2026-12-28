@@ -1,11 +1,11 @@
 import Foundation
 
 enum PlanTimeReportAction: ClipDumpAction {
-    static let kind = "plan-time-report"
-    static let aliases = ["goal-time-report", "plan-time", "goal-time"]
-    static let group = "plans"
+    static let kind = "goal-time-report"
+    static let aliases = ["goal-time", "plan-time-report", "plan-time"]
+    static let group = "goals"
     static let isReadAction = true
-    static let usage = "@@plan-time-report[: Title]"
+    static let usage = "@@goal-time-report[: Title]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         let query = ctx.rawRest.isEmpty ? ctx.target : ctx.rawRest
