@@ -360,7 +360,7 @@ final class PlanStore {
         let cleanBody = plan.content.trimmingCharacters(in: .newlines)
         return """
         ---
-        title: \(safeTitle.isEmpty ? "Untitled Plan" : safeTitle)
+        title: \(safeTitle.isEmpty ? "Untitled Goal" : safeTitle)
         author: \(safeAuthor)
         created: \(iso.string(from: plan.createdAt))
         updated: \(iso.string(from: plan.updatedAt))
@@ -663,7 +663,7 @@ final class PlanStore {
         let now = Date()
         let stdProject = URL(fileURLWithPath: projectPath).standardizedFileURL.path
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedTitle = cleanTitle.isEmpty ? "Current Plan" : cleanTitle
+        let resolvedTitle = cleanTitle.isEmpty ? "Current Goal" : cleanTitle
         let providedBody = rawContent.map { normalizePlanTaskPrefixes(in: $0).trimmingCharacters(in: .newlines) } ?? ""
 
         let result: ProjectPlan = queue.sync {
@@ -1901,7 +1901,7 @@ final class PlanStore {
         let activeId = activePlan(for: projectPath)?.id
         let loc = displayLocation(for: projectPath)
         if list.isEmpty {
-            return "\(loc)/\n  (no plans created yet)"
+            return "\(loc)/\n  (no goals created yet)"
         }
         var lines: [String] = ["\(loc)/"]
         for p in list {
@@ -1945,7 +1945,7 @@ final class PlanStore {
             return (false, 0, 0, "", "no plans matched '\(q)'")
         }
         let payload = """
-        # PLAN SEARCH RESULTS: `\(q)` (\(totalMatches) matches across \(blocks.count) plan(s))
+        # GOAL SEARCH RESULTS: `\(q)` (\(totalMatches) matches across \(blocks.count) goal(s))
         Source: dump-src
 
         \(blocks.joined(separator: "\n\n"))
@@ -2076,7 +2076,7 @@ final class PlanStore {
 
     func exportPlanForAI(_ plan: ProjectPlan) -> String {
         var lines: [String] = [
-            "# PLAN: \(plan.title) (`\(plan.relPath)`)",
+            "# GOAL: \(plan.title) (`\(plan.relPath)`)",
             "Source: dump-src"
         ]
         if !plan.authorAI.isEmpty {
@@ -2119,9 +2119,9 @@ final class PlanStore {
             }
             lines.append("")
         }
-        lines.append("> Plan v3 actions (target hierarchical IDs `1`, `1.1`, `1.1.1`, `1.*`, `leaves`, `next`, `group:<Name>`, `all`): `## @@plan-check: \(plan.title) | 1.1, 1.2 [#cascade]`, `## @@plan-uncheck`, `## @@plan-toggle`, `## @@plan-add: \(plan.title) | <parent_id|group:Name> | <Task ~dur>`, `## @@plan-tasks: \(plan.title)` (`done:`, `todo:`, `toggle:`, `done-tree:`, `sub:`, `after:`, `before:`, `indent:`, `outdent:`, `move:`, `time:`, `note:`, `rename:`, `remove:`), `## @@plan-next`, `## @@plan-timer: \(plan.title) | <ref>`, `## @@plan-schedule`, `## @@plan-unschedule`, `## @@plan-remind`, `## @@plan-sync`, `## @@plan-time-report`.")
-        lines.append("> Structural actions: `## @@plan: \(plan.title)` (create/update or `#append`), `## @@plan-replace: \(plan.title)`, `## @@plan-insert: \(plan.title) after <anchor>`, `## @@plan-move: \(plan.relPath) -> <new.md>`, `## @@plan-delete: \(plan.relPath)`, `## @@plan-tree`, `## @@plan-read`, `## @@plan-search: <query>`.")
-        lines.append("> Visual blocks supported inside plans: ```` ```chart ```` JSON (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`), ```` ```mermaid ```` (`flowchart` with `subgraph`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`), `> [!NOTE]`/`[!TIP]`/`[!WARNING]`/`[!IDEA]` callouts, Markdown tables, and `- [ ]` checkboxes.")
+        lines.append("> Goal v3 actions (also `@@plan-*`; target `1`, `1.1`, `1.1.1`, `1.*`, `leaves`, `next`, `group:<Name>`, `all`): `## @@goal-check: \(plan.title) | 1.1, 1.2 [#cascade]`, `## @@goal-uncheck`, `## @@goal-toggle`, `## @@goal-add: \(plan.title) | <parent_id|group:Name> | <Task ~dur>`, `## @@goal-tasks: \(plan.title)` (`done:`, `todo:`, `toggle:`, `done-tree:`, `sub:`, `after:`, `before:`, `indent:`, `outdent:`, `move:`, `time:`, `note:`, `rename:`, `remove:`), `## @@goal-next`, `## @@goal-timer: \(plan.title) | <ref>`, `## @@goal-schedule`, `## @@goal-unschedule`, `## @@goal-remind`, `## @@goal-sync`, `## @@goal-time-report`.")
+        lines.append("> Structural actions: `## @@goal: \(plan.title)` (create/update or `#append`), `## @@goal-replace: \(plan.title)`, `## @@goal-insert: \(plan.title) after <anchor>`, `## @@goal-move: \(plan.relPath) -> <new.md>`, `## @@goal-delete: \(plan.relPath)`, `## @@goal-tree`, `## @@goal-read`, `## @@goal-search: <query>`.")
+        lines.append("> Visual blocks supported inside goals: ```` ```chart ```` JSON (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`), ```` ```mermaid ```` (`flowchart` with `subgraph`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`), `> [!NOTE]`/`[!TIP]`/`[!WARNING]`/`[!IDEA]` callouts, Markdown tables, and tab-indented `- [ ]` checkboxes.")
         return lines.joined(separator: "\n")
     }
 
@@ -2129,16 +2129,16 @@ final class PlanStore {
         if plans.count == 1, let first = plans.first {
             return exportPlanForAI(first)
         }
-        var chunks: [String] = ["# PLANS DUMP (\(plans.count) plans)", "Source: dump-src", ""]
+        var chunks: [String] = ["# GOALS DUMP (\(plans.count) goals)", "Source: dump-src", ""]
         for p in plans {
             chunks.append("======================================================================")
-            chunks.append("PLAN: \(p.title) (\(p.relPath))")
+            chunks.append("GOAL: \(p.title) (\(p.relPath))")
             chunks.append("======================================================================")
             chunks.append(p.content.trimmingCharacters(in: .newlines))
             chunks.append("")
         }
-        chunks.append("> Manage plans with `## @@plan-tree`, `## @@plan-read`, `## @@plan-search`, `## @@plan: <Title>`, `## @@plan-replace: <Title>`, `## @@plan-insert: <Title> after <anchor>`, `## @@plan-move: <old> -> <new>`, `## @@plan-delete: <Title>`.")
-        chunks.append("> Plans natively render ```` ```chart ```` (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`) and ```` ```mermaid ```` (`flowchart`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`).")
+        chunks.append("> Manage goals with `## @@goal-tree`, `## @@goal-read`, `## @@goal-next`, `## @@goal-search`, `## @@goal: <Title>`, `## @@goal-check`, `## @@goal-toggle`, `## @@goal-add`, `## @@goal-tasks`, `## @@goal-timer`, `## @@goal-schedule`, `## @@goal-unschedule`, `## @@goal-remind`, `## @@goal-sync`, `## @@goal-time-report`.")
+        chunks.append("> Goals natively render ```` ```chart ```` (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`) and ```` ```mermaid ```` (`flowchart`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`).")
         return chunks.joined(separator: "\n")
     }
 }

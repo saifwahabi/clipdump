@@ -3,10 +3,10 @@ import AppKit
 import QuartzCore
 
 func renderAIMarkdown(_ raw: String) -> NSAttributedString {
-    let baseFont = NSFont.systemFont(ofSize: 12.5, weight: .regular)
-    let boldFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+    let baseFont = NSFont.systemFont(ofSize: 14, weight: .regular)
+    let boldFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
     let italicFont = NSFontManager.shared.convert(baseFont, toHaveTrait: .italicFontMask)
-    let monoFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+    let monoFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
     let codeBg = NSColor.labelColor.withAlphaComponent(0.07)
 
     let out = NSMutableAttributedString()
@@ -97,27 +97,58 @@ func renderAIMarkdown(_ raw: String) -> NSAttributedString {
             continue
         }
 
-        let pStyle = NSMutableParagraphStyle()
-        pStyle.lineSpacing = 3
-        pStyle.paragraphSpacing = 3
+        let leading_spaces: Int = {
+            var space_count = 0
+            for ch in line {
+                if ch == " " { space_count += 1 }
+                else if ch == "\t" { space_count += 2 }
+                else { break }
+            }
+            return space_count
+        }()
+        let indent_level = min(5, leading_spaces / 2)
+        let indent_offset = CGFloat(indent_level) * 16.0
 
-        if trimmed.hasPrefix("### ") {
+        let pStyle = NSMutableParagraphStyle()
+        pStyle.lineSpacing = 4
+        pStyle.paragraphSpacing = 4
+
+        // ── Headings (H6 -> H1 so deeper hashes match first) ──
+        if trimmed.hasPrefix("###### ") {
+            pStyle.paragraphSpacingBefore = 4
+            let content = String(trimmed.dropFirst(7))
+            let startIdx = out.length
+            appendInline(content, base: NSFont.systemFont(ofSize: 13, weight: .semibold), color: .secondaryLabelColor)
+            out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
+        } else if trimmed.hasPrefix("##### ") {
             pStyle.paragraphSpacingBefore = 5
+            let content = String(trimmed.dropFirst(6))
+            let startIdx = out.length
+            appendInline(content, base: NSFont.systemFont(ofSize: 13.5, weight: .semibold), color: .secondaryLabelColor)
+            out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
+        } else if trimmed.hasPrefix("#### ") {
+            pStyle.paragraphSpacingBefore = 6
+            let content = String(trimmed.dropFirst(5))
+            let startIdx = out.length
+            appendInline(content, base: NSFont.systemFont(ofSize: 14.5, weight: .semibold), color: .controlAccentColor)
+            out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
+        } else if trimmed.hasPrefix("### ") {
+            pStyle.paragraphSpacingBefore = 7
             let content = String(trimmed.dropFirst(4))
             let startIdx = out.length
-            appendInline(content, base: NSFont.systemFont(ofSize: 13, weight: .semibold), color: .labelColor)
+            appendInline(content, base: NSFont.systemFont(ofSize: 15.5, weight: .semibold), color: .labelColor)
             out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
         } else if trimmed.hasPrefix("## ") {
-            pStyle.paragraphSpacingBefore = 7
+            pStyle.paragraphSpacingBefore = 9
             let content = String(trimmed.dropFirst(3))
             let startIdx = out.length
-            appendInline(content, base: NSFont.systemFont(ofSize: 14, weight: .bold), color: .labelColor)
+            appendInline(content, base: NSFont.systemFont(ofSize: 17, weight: .bold), color: .labelColor)
             out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
         } else if trimmed.hasPrefix("# ") {
-            pStyle.paragraphSpacingBefore = 8
+            pStyle.paragraphSpacingBefore = 10
             let content = String(trimmed.dropFirst(2))
             let startIdx = out.length
-            appendInline(content, base: NSFont.systemFont(ofSize: 15.5, weight: .bold), color: .labelColor)
+            appendInline(content, base: NSFont.systemFont(ofSize: 19.5, weight: .bold), color: .labelColor)
             out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
         } else if trimmed.hasPrefix("> ") {
             pStyle.firstLineHeadIndent = 12
@@ -127,32 +158,33 @@ func renderAIMarkdown(_ raw: String) -> NSAttributedString {
             appendInline(content, base: italicFont, color: .secondaryLabelColor)
             out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
         } else if trimmed.hasPrefix("- [x] ") || trimmed.hasPrefix("- [X] ") || trimmed.hasPrefix("* [x] ") {
-            pStyle.firstLineHeadIndent = 2
-            pStyle.headIndent = 18
+            pStyle.firstLineHeadIndent = 2 + indent_offset
+            pStyle.headIndent = 18 + indent_offset
             let content = String(trimmed.dropFirst(6))
             let startIdx = out.length
             out.append(NSAttributedString(string: "☑ ", attributes: [.font: boldFont, .foregroundColor: NSColor.systemGreen]))
             appendInline(content, base: baseFont, color: .secondaryLabelColor)
             out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
         } else if trimmed.hasPrefix("- [ ] ") || trimmed.hasPrefix("* [ ] ") {
-            pStyle.firstLineHeadIndent = 2
-            pStyle.headIndent = 18
+            pStyle.firstLineHeadIndent = 2 + indent_offset
+            pStyle.headIndent = 18 + indent_offset
             let content = String(trimmed.dropFirst(6))
             let startIdx = out.length
             out.append(NSAttributedString(string: "☐ ", attributes: [.font: boldFont, .foregroundColor: NSColor.controlAccentColor]))
             appendInline(content, base: baseFont, color: .labelColor)
             out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
         } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
-            pStyle.firstLineHeadIndent = 4
-            pStyle.headIndent = 16
+            pStyle.firstLineHeadIndent = 4 + indent_offset
+            pStyle.headIndent = 16 + indent_offset
+            let bullet_glyph = indent_level == 0 ? "•  " : (indent_level == 1 ? "◦  " : "▪  ")
             let content = String(trimmed.dropFirst(2))
             let startIdx = out.length
-            out.append(NSAttributedString(string: "•  ", attributes: [.font: boldFont, .foregroundColor: NSColor.secondaryLabelColor]))
+            out.append(NSAttributedString(string: bullet_glyph, attributes: [.font: boldFont, .foregroundColor: NSColor.secondaryLabelColor]))
             appendInline(content, base: baseFont, color: .labelColor)
             out.addAttribute(.paragraphStyle, value: pStyle, range: NSRange(location: startIdx, length: out.length - startIdx))
         } else if let numRange = trimmed.range(of: #"^\d+\.\s+"#, options: .regularExpression) {
-            pStyle.firstLineHeadIndent = 4
-            pStyle.headIndent = 18
+            pStyle.firstLineHeadIndent = 4 + indent_offset
+            pStyle.headIndent = 18 + indent_offset
             let prefix = String(trimmed[numRange])
             let content = String(trimmed[numRange.upperBound...])
             let startIdx = out.length

@@ -873,7 +873,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
 
     func choosePlansDirectory(for ws: ProjectWorkspace) {
         let panel = NSOpenPanel()
-        panel.title = L10n.t("Select Plans Folder for \(ws.name)", "Choisir le dossier des Plans pour \(ws.name)")
+        panel.title = L10n.t("Select Goals Folder for \(ws.name)", "Choisir le dossier des Objectifs pour \(ws.name)")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -899,7 +899,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         if !res.ok {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = L10n.t("Couldn't Move Plans", "Impossible de déplacer les plans")
+            alert.messageText = L10n.t("Couldn't Move Goals", "Impossible de déplacer les objectifs")
             alert.informativeText = res.error ?? L10n.t("Unknown error.", "Erreur inconnue.")
             alert.runModal()
             return

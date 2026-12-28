@@ -432,12 +432,12 @@ extension MainAppWindowController {
         plansTxt.spacing = 2
         plansTxt.setContentCompressionResistancePriority(.init(1), for: .horizontal)
 
-        let plansTitleLbl = NSTextField(labelWithString: L10n.t("Plans Folder (@@plan)", "Dossier des Plans (@@plan)"))
+        let plansTitleLbl = NSTextField(labelWithString: L10n.t("Goals Folder (@@goal / @@plan)", "Dossier des Objectifs (@@goal / @@plan)"))
         plansTitleLbl.font = NSFont.systemFont(ofSize: 13.5, weight: .medium)
         let plansLocText = PlanStore.shared.displayLocation(for: ws.path)
         let plansSubLbl = NSTextField(labelWithString: L10n.t(
-            "Currently: \(plansLocText) · Changing moves all plans of \(ws.name) automatically.",
-            "Actuel : \(plansLocText) · Changer déplace automatiquement les plans de \(ws.name)."
+            "Currently: \(plansLocText) · Changing moves all goals of \(ws.name) automatically.",
+            "Actuel : \(plansLocText) · Changer déplace automatiquement les objectifs de \(ws.name)."
         ))
         plansSubLbl.font = NSFont.systemFont(ofSize: 11.5)
         plansSubLbl.textColor = .secondaryLabelColor
@@ -467,7 +467,7 @@ extension MainAppWindowController {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             NSWorkspace.shared.activateFileViewerSelecting([dir])
         }
-        openPlansDirBtn.toolTip = L10n.t("Reveal Plans Folder in Finder", "Ouvrir le dossier des Plans dans le Finder")
+        openPlansDirBtn.toolTip = L10n.t("Reveal Goals Folder in Finder", "Ouvrir le dossier des Objectifs dans le Finder")
         plansTop.addArrangedSubview(openPlansDirBtn)
 
         plansBlock.addArrangedSubview(plansTop)
@@ -485,7 +485,7 @@ extension MainAppWindowController {
         plansFolderFieldRef = plansField
         plansBottom.addArrangedSubview(plansField)
 
-        let movePlansBtn = makeActionButton(L10n.t("Move Plans", "Déplacer"), symbol: "arrow.right.doc.on.clipboard", controlSize: .small) { [weak self] in
+        let movePlansBtn = makeActionButton(L10n.t("Move Goals", "Déplacer"), symbol: "arrow.right.doc.on.clipboard", controlSize: .small) { [weak self] in
             let raw = self?.plansFolderFieldRef?.stringValue ?? ""
             self?.migratePlansDirectory(for: ws, to: raw)
         }

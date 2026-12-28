@@ -311,8 +311,8 @@ final class AboutPageController: NSObject {
         addInfoCard(
             title: L10n.t("Your Clipboard as a Deterministic AI Control Plane", "Votre presse-papiers devient un centre de commande IA"),
             body: L10n.t(
-                "Modern AI agents spend thousands of tokens running hidden loops, re-sending giant tool schemas, and executing commands behind your back. Clip Dump flips the model: copy from any AI (Gemini Helium, Claude, ChatGPT, Grok) once and let Clip Dump route exact code edits, interactive visual plans, terminal scripts, Apple Calendar, Reminders, Focus Timers, Mail, Messages, Contacts, and Maps directly on your Mac.\n\nEverything stays 100% local, zero-idle (0 background servers or Electron bloat), and human-in-the-loop—you always see what the AI proposes before it runs.",
-                "Les agents IA classiques gaspillent des milliers de tokens en boucles cachées et lancent parfois des actions non souhaitées. Clip Dump inverse l'approche : copiez depuis n'importe quelle IA (Gemini Helium, Claude, ChatGPT, Grok) et laissez Clip Dump exécuter éditions de code, plans visuels, scripts, Calendrier, Rappels, Minuteurs, Mail, Messages, Contacts et Plans directement sur votre Mac.\n\nTout reste 100 % local, sans aucune tâche inutile en arrière-plan, et sous votre contrôle visuel permanent."
+                "Modern AI agents spend thousands of tokens running hidden loops, re-sending giant tool schemas, and executing commands behind your back. Clip Dump flips the model: copy from any AI (Gemini Helium, Claude, ChatGPT, Grok) once and let Clip Dump route exact code edits, AI-managed visual goals, terminal scripts, Apple Calendar, Reminders, Focus Timers, Mail, Messages, Contacts, and Maps directly on your Mac.\n\nEverything stays 100% local, zero-idle (0 background servers or Electron bloat), and human-in-the-loop—you always see what the AI proposes before it runs.",
+                "Les agents IA classiques gaspillent des milliers de tokens en boucles cachées et lancent parfois des actions non souhaitées. Clip Dump inverse l'approche : copiez depuis n'importe quelle IA (Gemini Helium, Claude, ChatGPT, Grok) et laissez Clip Dump exécuter éditions de code, objectifs visuels, scripts, Calendrier, Rappels, Minuteurs, Mail, Messages, Contacts et Plans directement sur votre Mac.\n\nTout reste 100 % local, sans aucune tâche inutile en arrière-plan, et sous votre contrôle visuel permanent."
             )
         )
 
@@ -331,7 +331,7 @@ final class AboutPageController: NSObject {
 
         let groupOrder: [(id: String, titleEn: String, titleFr: String, sample: String)] = [
             ("files", "Code & Files (Read / Write / Patch / Undo)", "Code & Fichiers (Lire / Écrire / Patcher / Annuler)", "## @@read: scripts/actions/ActionRegistry.swift::outline"),
-            ("plans", "Interactive Plans & Rich Visual UI", "Plans Interactifs & Blocs Visuels", "## @@plan: Study Sprint"),
+            ("plans", "Goals & Hierarchical Steps (v3)", "Objectifs & Étapes Hiérarchiques (v3)", "## @@goal: Study Sprint"),
             ("shell", "Shell, Terminal & Git", "Commandes, Terminal & Git", "## @@command: git status -s #copy"),
             ("calendar", "Apple Calendar", "Calendrier Apple", "## @@calendar-free: tomorrow | 30 | 07:00-22:00"),
             ("reminders", "Apple Reminders", "Rappels Apple", "## @@reminders-read: today"),
@@ -367,9 +367,11 @@ final class AboutPageController: NSObject {
     private func buildShortcutsSection() {
         addSectionLabel(L10n.t("Keyboard Shortcuts", "Raccourcis clavier"))
         addGroupedRowsCard([
-            ("⌘⇧D", L10n.t("Open File & Image OCR Picker (dump-src)", "Ouvrir le sélecteur de fichiers & OCR")),
+            ("⌘⇧A", L10n.t("Open Activity Picker", "Ouvrir le sélecteur d'activité")),
             ("⌘⇧S", L10n.t("Open Skills Picker / Copy Manager Prompt", "Ouvrir les compétences / Prompt Maître")),
-            ("⌘⇧P", L10n.t("Open Project Plans Picker", "Ouvrir le sélecteur de Plans"))
+            ("⌘⇧D", L10n.t("Open File & Image OCR Picker (dump-src)", "Ouvrir le sélecteur de fichiers & OCR")),
+            ("⌘⇧F", L10n.t("Switch Active Folder", "Changer de dossier actif")),
+            ("⌘⇧G", L10n.t("Open Goals Picker", "Ouvrir le sélecteur d'objectifs"))
         ])
 
         addSectionLabel(L10n.t("Icon & Dome Color States", "Couleurs d'état"))
@@ -382,7 +384,7 @@ final class AboutPageController: NSObject {
             (L10n.t("Amber Yellow", "Jaune ambré"), L10n.t("Normal copy ignored (no @@ frames)", "Copie normale ignorée"))
         ])
 
-        addSectionLabel(L10n.t("Rich Plan Blocks", "Blocs visuels dans les Plans"))
+        addSectionLabel(L10n.t("Rich Goal Blocks", "Blocs visuels dans les Objectifs"))
         addInfoCard(
             title: L10n.t("Embed Charts, Mermaid, Runnable Scripts & Buttons", "Graphiques, Mermaid, Scripts exécutables & Boutons"),
             body: L10n.t(
