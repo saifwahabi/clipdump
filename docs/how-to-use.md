@@ -7,20 +7,21 @@
 ## 1. How the Clipboard Control Loop Works
 
 1. **Teach the AI once:** Open **Skills** or **About** and click **Copy Master Prompt** (or paste `docs/master-prompt.md` into your AI's System Instructions).
-2. **Share context (`⌘⇧D` / `⌘⇧S` / `⌘⇧P` / `⌘⇧A`):** Pick project files, PDFs, images (with Vision OCR), skills, plans, or recent timestamped activity entries and copy them into your clipboard, then paste into your AI chat.
+2. **Share context (`⌘⇧A` / `⌘⇧S` / `⌘⇧D` / `⌘⇧F` / `⌘⇧G`):** Switch active folders, pick project files, PDFs, images (with Vision OCR), skills, goals, or timestamped activity entries and copy them into your clipboard, then paste into your AI chat.
 3. **Copy the AI's reply:** Whenever the AI outputs root-level `## @@<action>` frames, Clip Dump automatically detects them on your clipboard:
    - **Read / search / calendar-free / mail-read** commands run on a background queue and merge into a single **`# CLIP DUMP REPORT`** (`Local:` timestamp, `## Actions`, `## Results`, and `## Errors`—never losing successful reads on partial failures)—just press `⌘V` into the AI chat.
    - **File edits (`@@replace`, `@@full`, `@@insert`)** save an atomic undo snapshot first, update the file cleanly, and optionally create an atomic Git turn checkpoint.
    - **Commands, external sends, links & deletes** open a bounded, scrollable confirmation preview so nothing risky executes without your approval.
 
-### Global Keyboard Shortcuts
+### Global Keyboard Shortcuts (`A · S · D · F · G`)
 
 | Shortcut | Action |
 | :--- | :--- |
-| **`⌘⇧D`** | Open File, Folder, `#tag`, PDF & Image OCR Picker (`dump-src`) |
-| **`⌘⇧S`** | Open Skills Picker / Copy Master Prompt |
-| **`⌘⇧P`** | Open Project Plans Picker |
 | **`⌘⇧A`** | Open Timestamped Activity & Resume Picker (filter, stage, live preview, `Copy Resume` / `Copy Full`) |
+| **`⌘⇧S`** | Open Skills Picker / Copy Master Prompt |
+| **`⌘⇧D`** | Open File, Folder, `#tag`, PDF & Image OCR Picker (`dump-src`) |
+| **`⌘⇧F`** | Open Folders Switcher (`DumpFoldersController`) |
+| **`⌘⇧G`** | Open Goals Picker (`DumpPlansController`) |
 | **`⌘O`** | Open Clip Dump Main Window |
 | **`⌘,`** | Open Settings |
 
@@ -81,27 +82,27 @@ Multiple read commands in a single AI reply merge automatically into one `# CONT
 
 ## 4. Shell Commands, Terminal & Git
 
-- `## @@command: <label|cmd> [#copy] [#quiet] [#steps] [#continue] [#allow-fail] [#timeout=N]` *(aliases: `cmd`, `run`, `sh`, `@@commande`)* — Supports bracketed `[#flag]` tokens, optional `cwd:`, `timeout:` (up to 600s), `runtime:` (`zsh`/`bash`/`python3`/`node`/`swift`), `env: KEY=VAL`, named **`step: <Label> | <cmd>`** pipelines (renders a clean summary table + per-step output cards), and fenced ```python``` / ```node``` / ```swift``` / ```sh``` scripts.
+- `## @@command: <label|cmd> [#copy] [#quiet] [#script] [#steps] [#continue] [#allow-fail] [#timeout=N]` *(aliases: `cmd`, `run`, `sh`, `@@commande`)* — Multi-line shell commands automatically run each line as its own step in `# COMMAND STEPS` (falling back to single-script mode for stateful blocks like `cd`, `export`, `if`/`for`, `#script`, or fenced `python3`/`node`/`swift`). Supports bracketed `[#flag]` tokens, `cwd:`, `timeout:` (up to 600s), `runtime:`, `env: KEY=VAL`, and named **`step: <Label> | <cmd>`** pipelines.
 - `## @@terminal: <cmd>` *(alias: `@@term`)* — Opens visibly in your configured terminal app (`Terminal.app`, `Ghostty`, `iTerm2`, or `Warp`).
 - `## @@git: <subcommand>` — Supports `status`, `diff`, `log`, `branch <name>`, `add <paths>`, `commit -m "<msg>"`, and `checkpoint "<msg>"` (`git add -A && git commit`).
 
 ---
 
-## 5. Interactive Project Plans & Rich UI Blocks
+## 5. Goals v3 (`@@goal*`) & Rich UI Blocks
 
-Plans are stored as real `.md` files (default App Support or custom folder per project in **Settings**) and render natively on the **Dashboard**.
+Goals are stored as real `.md` files (default App Support or custom folder per folder in **Settings**) and render natively as a clean, read-only view on the **Goals** tab (mutated strictly via AI `@@goal*` actions).
 
-- `## @@ai: <Name>` — Attributes plan edits to an AI name.
-- `## @@plan: <Title> [#append]` — Create/overwrite a plan (or `#append`).
-- `## @@plan-check: [Title] | <T1,T2..T5|group:Name|all|query>` · `## @@plan-uncheck: [Title] | <refs>` — Tick/untick tasks in one frame.
-- `## @@plan-group: [Title] | <Group Name>` — Add a new task group or append tasks into an existing group.
-- `## @@plan-tasks[: Title]` — Batch task ops (`done:`, `todo:`, `toggle:`, `group:`, `add:`, `note:`, `rename:`, `remove:`, `done-group:`, `done-all`).
-- `## @@plan-replace: <Title>` — Patch a plan via `change this :` / `to this :`.
-- `## @@plan-insert: <Title> after <anchor>` — Insert content relative to an anchor.
-- `## @@plan-tree` · `## @@plan-read[: <Title|all>]` *(includes Task Index `T1..` & group progress)* · `## @@plan-search: <query>` · `## @@plan-move: <old> -> <new>` · `## @@plan-delete: <Title>`.
+- `## @@ai: <Name>` — Attributes goal edits to an AI name.
+- `## @@goal: <Title> [#append]` — Create/overwrite a goal (or `#append`).
+- `## @@goal-tree` · `## @@goal-read[: <Title|all>]` *(hierarchical Step Index `1`, `1.1`, `1.1.1`, child progress & `~duration` rollups)* · `## @@goal-next[: Title]` · `## @@goal-search: <query>`.
+- `## @@goal-check: [Title] | <1,1.1..1.4|1.*|group:Name|all|query> [| note] [#cascade]` · `## @@goal-uncheck` · `## @@goal-toggle` — Tick/untick/toggle steps with auto-parent sync.
+- `## @@goal-add: [Title] | <parent_id|group:Name> | <Step ~dur> [| note]` · `## @@goal-group: [Title] | <Group Name>` — Add top-level or tab-indented child steps in one line.
+- `## @@goal-tasks[: Title]` — Token-minimal batch ops (no `replace` needed): `done:`, `todo:`, `toggle:`, `done-tree:`, `todo-tree:`, `sub:`, `after:`, `before:`, `indent:`, `outdent:`, `move:`, `time:` (`45m`/`+15m`/`-10m`/`0`), `add:`, `note:`, `rename:`, `remove:`, `group:`, `done-group:`, `done-all`.
+- **Time, Calendar & Reminders Bridge:** `## @@goal-timer: [Title] | <1.1.2|next> [| dur]` · `## @@goal-schedule: [Title] [| timed|leaves|refs] [| range] [| HH:mm-HH:mm] [#preview]` *(supports `buffer:`, `calendar:`, `prefer: morning|afternoon|evening`, `chunk:`, `default_duration:`)* · `## @@goal-unschedule: [Title] [| refs|all]` · `## @@goal-remind: [Title] [| refs|leaves|all] [| list] [| low|med|high]` · `## @@goal-sync[: Title] [#cal]` · `## @@goal-time-report[: Title]`.
+- `## @@goal-replace: <Title>` · `## @@goal-insert: <Title> after <anchor>` · `## @@goal-move: <old> -> <new>` · `## @@goal-delete: <Title>` *(legacy `@@plan*` aliases are also supported)*.
 
-### Rich UI Elements Supported Inside Plans
-- `- [ ]` / `- []` / **`-todo:`** / **`task:`** / **`done:`** interactive checkboxes (prefer `-todo:` / `done:` in web chats so browser UIs never strip HTML checkboxes; normalized to `- [ ]` / `- [x]` on save).
+### Rich UI Elements Supported Inside Goals
+- Tab-indented (`\t`) `- [ ]` / `- [x]` nested checkboxes (`1 → 1.1 → 1.1.1`) with optional `~45m` / `~1h30m` duration badges (plus `- []`, `-todo:`, `task:`, `done:` normalization).
 - ```` ```chart ```` JSON charts (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`; accepts both `"data": [{"label","value"}]` and `"labels"`+`"values"` arrays) that reflow automatically with window width.
 - ```` ```mermaid ```` diagrams (`flowchart`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`) with **Fit / 100%** toggle.
 - **Runnable Script Cards (`▶ Run` + Terminal button):** ```` ```zsh ````, ```` ```bash ````, ```` ```sh ````, ```` ```python ````, ```` ```node ````, ```` ```swift ````, ```` ```ruby ```` render a Play button gated by Security Policy with an inline collapsible output console.
