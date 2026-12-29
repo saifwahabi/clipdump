@@ -150,7 +150,19 @@ enum ReadAction: ClipDumpAction {
             var metaInfo = "full file"
 
             let lowSpec = specifier.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
-            if ["outline", "plan", "apercu", "sommaire"].contains(lowSpec) {
+            let isMarkdown = (ext == "md" || ext == "markdown")
+            if isMarkdown && ["outline", "plan", "apercu", "sommaire", "toc"].contains(lowSpec) {
+                let outlineMd = MarkdownDocEngine.buildOutline(content: content, rel: rel)
+                logActionOk(badge: "READ", target: "\(rel) [markdown outline]", detail: "queued for clipboard")
+                return FrameOutcome(
+                    ok: true,
+                    badge: "READ",
+                    target: "\(rel) [markdown outline]",
+                    detail: "copied to clipboard",
+                    clipboardOutput: outlineMd,
+                    changes: [ActionChangeItem(label: "Outline", before: "", after: clipSnippet(outlineMd))]
+                )
+            } else if ["outline", "plan", "apercu", "sommaire"].contains(lowSpec) {
                 extractedSnippet = UniversalCodeExtractor.extractOutline(content: content, ext: ext)
                 metaInfo = "outline signatures"
             } else if specifier.contains("-"), let dashIdx = specifier.firstIndex(of: "-") {
@@ -162,7 +174,17 @@ enum ReadAction: ClipDumpAction {
                     metaInfo = "lines \(rangeRes.startLine)-\(rangeRes.endLine)"
                 }
             } else if !specifier.isEmpty {
-                if let symRes = UniversalCodeExtractor.extractSymbol(content: content, symbol: specifier, ext: ext) {
+                if isMarkdown {
+                    let mdHit = MarkdownDocEngine.extractTarget(content: content, query: specifier)
+                    if mdHit.ok {
+                        extractedSnippet = mdHit.snippet
+                        metaInfo = mdHit.metaInfo
+                    } else {
+                        let msg = "section/element '\(specifier)' not found in \(rel)"
+                        logActionErr(index: ctx.index, digest: ctx.digest, msg: msg)
+                        return FrameOutcome(ok: false, badge: "ERROR", target: rel, detail: msg)
+                    }
+                } else if let symRes = UniversalCodeExtractor.extractSymbol(content: content, symbol: specifier, ext: ext) {
                     extractedSnippet = symRes.snippet
                     metaInfo = "symbol `\(specifier)` (lines \(symRes.startLine)-\(symRes.endLine))"
                 } else {
