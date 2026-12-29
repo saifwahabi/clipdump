@@ -101,11 +101,12 @@ private func resolveSafeWorkDir(root: URL, rawCwd: String) -> (url: URL, rel: St
     return (candidate, parts.joined(separator: "/"))
 }
 
-private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: String, forceCopy: Bool, forceQuiet: Bool, allowFail: Bool, stepMode: Bool, continueOnError: Bool, timeoutSeconds: TimeInterval?) {
+private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: String, forceCopy: Bool, forceQuiet: Bool, allowFail: Bool, stepMode: Bool, scriptMode: Bool, continueOnError: Bool, timeoutSeconds: TimeInterval?) {
     var forceCopy = false
     var forceQuiet = false
     var allowFail = false
     var stepMode = false
+    var scriptMode = false
     var continueOnError = false
     var timeoutSeconds: TimeInterval? = nil
 
@@ -115,6 +116,7 @@ private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: Stri
         else if low == "quiet" || low == "nocopy" || low == "no-copy" { forceQuiet = true }
         else if low == "allow-fail" || low == "allowfail" || low == "ignore-exit" { allowFail = true }
         else if low == "steps" || low == "batch" { stepMode = true }
+        else if low == "script" || low == "raw-script" { scriptMode = true }
         else if low == "continue" || low == "keep-going" || low == "keepgoing" { continueOnError = true }
         else if low.hasPrefix("timeout="), let val = Double(low.dropFirst("timeout=".count)), val > 0 {
             timeoutSeconds = min(600, max(1, val))
@@ -128,7 +130,7 @@ private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: Stri
     }
 
     var clean = rawRest
-    let rx = try! NSRegularExpression(pattern: #"(?i)(?:^|\s)\[?#?(copy|copier|quiet|nocopy|no-copy|allow-fail|allowfail|ignore-exit|steps|batch|continue|keep-going|keepgoing|timeout=[0-9]+(?:\.[0-9]+)?)\]?(?=\s|$)"#)
+    let rx = try! NSRegularExpression(pattern: #"(?i)(?:^|\s)\[?#?(copy|copier|quiet|nocopy|no-copy|allow-fail|allowfail|ignore-exit|steps|batch|script|raw-script|continue|keep-going|keepgoing|timeout=[0-9]+(?:\.[0-9]+)?)\]?(?=\s|$)"#)
     let matches = rx.matches(in: clean, range: NSRange(clean.startIndex..., in: clean)).reversed()
     for m in matches {
         let fullStr = (clean as NSString).substring(with: m.range).trimmingCharacters(in: .whitespaces)
@@ -141,7 +143,28 @@ private func parseCommandFlags(rawRest: String, tag: String) -> (cleanRest: Stri
             clean.removeSubrange(r)
         }
     }
-    return (clean.trimmingCharacters(in: .whitespacesAndNewlines), forceCopy, forceQuiet, allowFail, stepMode, continueOnError, timeoutSeconds)
+    return (clean.trimmingCharacters(in: .whitespacesAndNewlines), forceCopy, forceQuiet, allowFail, stepMode, scriptMode, continueOnError, timeoutSeconds)
+}
+
+// ── Line-Step Detection ──
+// Returns true when a shell block uses control flow, continuations, heredocs,
+// or state mutations (cd/export/var=) so it executes safely as a single script.
+private func is_stateful_or_multiline_shell(_ command_text: String) -> Bool {
+    let shell_lines = command_text.components(separatedBy: "\n")
+    let stateful_prefix_rx = try! NSRegularExpression(pattern: #"^(?:cd|pushd|popd|export|unset|alias|source|\.|if|then|elif|else|fi|for|while|until|do|done|case|esac|function)\b"#)
+    let assign_rx = try! NSRegularExpression(pattern: #"^[A-Za-z_][A-Za-z0-9_]*="#)
+
+    for raw_line in shell_lines {
+        let trimmed_line = raw_line.trimmingCharacters(in: .whitespaces)
+        if trimmed_line.isEmpty || trimmed_line.hasPrefix("#") { continue }
+        if trimmed_line.hasSuffix("\\") || trimmed_line.contains("<<") { return true }
+        if trimmed_line.hasSuffix("{") || trimmed_line == "}" || trimmed_line.hasPrefix("} ") { return true }
+        let ns_line = trimmed_line as NSString
+        let full_range = NSRange(location: 0, length: ns_line.length)
+        if stateful_prefix_rx.firstMatch(in: trimmed_line, range: full_range) != nil { return true }
+        if assign_rx.firstMatch(in: trimmed_line, range: full_range) != nil { return true }
+    }
+    return false
 }
 
 private func parseStepLine(_ arg: String) -> CommandStep? {
@@ -171,6 +194,8 @@ func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
     var allowFail = flagRes.allowFail
     var forceCopy = flagRes.forceCopy
     var forceQuiet = flagRes.forceQuiet
+    var forceScriptMode = flagRes.scriptMode
+    var forceStepMode = flagRes.stepMode
     var continueOnError = flagRes.continueOnError
     var explicitSteps: [CommandStep] = []
     var scriptLines: [String] = []
@@ -205,6 +230,11 @@ func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
                     continue
                 } else if k == "allow_fail" || k == "allow-fail" {
                     allowFail = ["true", "1", "yes", "oui"].contains(v.lowercased())
+                    continue
+                } else if k == "mode" {
+                    let mode_low = v.lowercased()
+                    if mode_low == "script" { forceScriptMode = true }
+                    else if mode_low == "steps" { forceStepMode = true }
                     continue
                 } else if k == "continue" || k == "continue_on_error" || k == "keep_going" {
                     continueOnError = ["true", "1", "yes", "oui"].contains(v.lowercased())
@@ -289,11 +319,13 @@ func parseCommandSpec(ctx: FrameContext) -> ParsedCommandSpec {
 
     let cleanCmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
     var steps: [CommandStep] = []
-    if flagRes.stepMode && !rt.runAsFile {
-        let rawLines = cleanCmd.components(separatedBy: "\n")
+    if !rt.runAsFile && !forceScriptMode {
+        let raw_lines = cleanCmd.components(separatedBy: "\n")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        steps = rawLines.compactMap { parseStepLine($0) }
+        if forceStepMode || (raw_lines.count >= 2 && !is_stateful_or_multiline_shell(cleanCmd)) {
+            steps = raw_lines.compactMap { parseStepLine($0) }
+        }
     }
 
     return ParsedCommandSpec(

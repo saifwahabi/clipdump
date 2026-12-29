@@ -22,10 +22,12 @@ final class ProjectIndexer {
     var explicitTags: [String: Set<String>] = [:]
     var indexedItems: [IndexedItem] = []
 
-    init(root: URL, docsFolderName: String? = nil) {
+    init(root: URL, docsFolderName: String? = nil, deferIndex: Bool = false) {
         self.root = root
         self.docsFolderName = sanitizeDocsFolder(docsFolderName ?? WorkspaceStore.shared.effectiveSettings(for: root).docsFolderName)
-        reindex()
+        if !deferIndex {
+            reindex()
+        }
     }
 
     private let indexQueue = DispatchQueue(label: "clipboard-router.indexer", qos: .userInitiated)

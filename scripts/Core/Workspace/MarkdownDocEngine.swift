@@ -556,7 +556,11 @@ enum MarkdownDocEngine {
 
     private static func buildTocBlock(_ doc: ParsedMarkdownDoc) -> [String] {
         var toc = ["## Table of Contents", ""]
-        let headings = doc.sections.filter { $0.level >= 1 && $0.title.lowercased() != "table of contents" }
+        let allHeadings = doc.sections.filter { $0.level >= 1 && $0.title.lowercased() != "table of contents" }
+        let h1Count = allHeadings.filter { $0.level == 1 }.count
+        let headings = (h1Count == 1 && allHeadings.count > 1)
+            ? allHeadings.filter { $0.level >= 2 }
+            : allHeadings
         guard !headings.isEmpty else { return [] }
         let minLevel = headings.map { $0.level }.min() ?? 1
         for sec in headings {
@@ -624,9 +628,13 @@ enum MarkdownDocEngine {
                 } else {
                     var insertAt = doc.frontmatterEnd.map { $0 + 1 } ?? 0
                     if let h1 = doc.sections.first(where: { $0.level == 1 && $0.headingLine >= 0 }) {
-                        insertAt = h1.headingLine + 1
+                        insertAt = min(h1.ownEndLine + 1, lines.count)
+                        while insertAt > h1.bodyStartLine && lines[insertAt - 1].trimmingCharacters(in: .whitespaces).isEmpty {
+                            insertAt -= 1
+                        }
+                    } else {
+                        while insertAt < lines.count && lines[insertAt].trimmingCharacters(in: .whitespaces).isEmpty { insertAt += 1 }
                     }
-                    while insertAt < lines.count && lines[insertAt].trimmingCharacters(in: .whitespaces).isEmpty { insertAt += 1 }
                     var block = [""] + tocLines + [""]
                     if insertAt == 0 && !lines.isEmpty { block.removeFirst() }
                     lines.insert(contentsOf: block, at: min(insertAt, lines.count))

@@ -176,7 +176,7 @@ extension NativeLifeBridge {
             return (true, "no unchecked tasks to schedule in '\(plan.title)'", "", false, "")
         }
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else {
             return (false, "", "", false, "Calendar access denied.")
         }
@@ -391,7 +391,7 @@ extension NativeLifeBridge {
             return (false, "", title_query.isEmpty ? "no active goal/plan found" : "no goal/plan matched '\(title_query)'")
         }
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else {
             return (false, "", "Calendar access denied.")
         }
@@ -478,7 +478,7 @@ extension NativeLifeBridge {
             return (true, "no unchecked tasks to export to Reminders", "")
         }
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestRemindersAccess(store) else {
             return (false, "", "Reminders access denied.")
         }
@@ -576,7 +576,7 @@ extension NativeLifeBridge {
             return (false, "", "", titleQuery.isEmpty ? "no active goal/plan found" : "no goal/plan matched '\(titleQuery)'")
         }
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestRemindersAccess(store) else {
             return (false, "", "", "Reminders access denied.")
         }

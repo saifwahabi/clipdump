@@ -4,7 +4,7 @@ enum CommandAction: ClipDumpAction {
     static let kind = "command"
     static let aliases = ["cmd", "run", "sh", "commande", "executer", "lancer"]
     static let group = "shell"
-    static let usage = "@@command: <label|cmd> [#copy] [#quiet] [#steps] [#continue] [#allow-fail] [#timeout=N]"
+    static let usage = "@@command: <label|cmd> [#copy] [#quiet] [#script] [#steps] [#continue] [#allow-fail] [#timeout=N]"
 
     private static func fmtMs(_ ms: Int) -> String {
         return ms >= 1000 ? String(format: "%.2fs", Double(ms) / 1000.0) : "\(ms)ms"

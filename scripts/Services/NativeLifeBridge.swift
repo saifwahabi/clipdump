@@ -5,6 +5,8 @@ import Contacts
 import UserNotifications
 
 enum NativeLifeBridge {
+    static let sharedEventStore = EKEventStore()
+
     static func runProcess(_ executable: String, args: [String], timeout: TimeInterval = 20) -> (ok: Bool, out: String, err: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: executable)

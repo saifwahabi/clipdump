@@ -129,16 +129,20 @@ func extractFrames(root: URL, text: String, stamp: String, dryRun: Bool, source:
     var frames: [FrameContext] = []
     for (i, h) in headers.enumerated() {
         let parsed = parseRest(kind: h.kind, rawRest: h.rest)
+        let preserveRules = ["full", "docs", "goal", "plan", "skill-create"].contains(h.kind)
         var startLine = h.lineIndex + 1
-        if startLine < lines.count && ruleRegex.firstMatch(in: lines[startLine], range: NSRange(location: 0, length: (lines[startLine] as NSString).length)) != nil {
-            startLine += 1
-        }
         var endLine = (i + 1 < headers.count) ? headers[i + 1].lineIndex : lines.count
+        if startLine < endLine && ruleRegex.firstMatch(in: lines[startLine], range: NSRange(location: 0, length: (lines[startLine] as NSString).length)) != nil {
+            let looksLikeFrontmatter = preserveRules && (startLine + 1..<min(endLine, startLine + 25)).contains {
+                lines[$0].trimmingCharacters(in: .whitespaces) == "---"
+            }
+            if !looksLikeFrontmatter {
+                startLine += 1
+            }
+        }
         if endLine > startLine && ruleRegex.firstMatch(in: lines[endLine - 1], range: NSRange(location: 0, length: (lines[endLine - 1] as NSString).length)) != nil {
             endLine -= 1
         }
-
-        let preserveRules = ["full", "docs", "goal", "plan", "skill-create"].contains(h.kind)
         var chunk = Array(lines[startLine..<endLine])
         while !chunk.isEmpty && chunk[0].trimmingCharacters(in: CharacterSet.whitespaces).isEmpty { chunk.removeFirst() }
         if !preserveRules {

@@ -4,7 +4,7 @@ enum DocsAction: ClipDumpAction {
     static let kind = "docs"
     static let aliases = ["doc", "notes", "rediger"]
     static let group = "files"
-    static let usage = "@@docs: <subpath_under_docs>"
+    static let usage = "@@docs: <subpath_under_docs> [#append] [#section=<Heading>]"
 
     static func execute(_ ctx: FrameContext, env: ActionEnv) -> FrameOutcome {
         if ctx.body.isEmpty {
@@ -44,9 +44,42 @@ enum DocsAction: ClipDumpAction {
             logActionErr(index: ctx.index, digest: ctx.digest, msg: msg)
             return FrameOutcome(ok: false, badge: "ERROR", target: rel, detail: msg)
         }
+        let tagTokens = ctx.tag.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+        let appendMode = tagTokens.contains { ["append", "add", "ajouter"].contains($0.lowercased()) }
+        var sectionName = ""
+        for tok in tagTokens {
+            let low = tok.lowercased()
+            if low.hasPrefix("section=") || low.hasPrefix("sec=") {
+                if let eq = tok.firstIndex(of: "=") {
+                    sectionName = String(tok[tok.index(after: eq)...]).replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
+                }
+            }
+        }
+
         let tagInfo = ctx.tag.isEmpty ? "" : "#\(ctx.tag)"
         let prevDoc = (try? String(contentsOf: target, encoding: .utf8)) ?? ""
-        let res = writeFile(target: target, rel: rel, content: ctx.body + "\n", info: tagInfo, dryRun: ctx.dryRun)
+        var nextContent = ctx.body + "\n"
+
+        if !sectionName.isEmpty {
+            if !prevDoc.isEmpty {
+                let parsed = MarkdownDocEngine.parse(prevDoc)
+                if parsed.sections.contains(where: { $0.title.lowercased() == sectionName.lowercased() || $0.id.lowercased() == sectionName.lowercased() }) {
+                    let escapedBody = ctx.body.replacingOccurrences(of: "\n", with: "\\n")
+                    let opRes = MarkdownDocEngine.applyOps(existingContent: prevDoc, body: "append: \(sectionName) | \(escapedBody)")
+                    if opRes.ok { nextContent = opRes.updatedContent }
+                } else {
+                    let base = prevDoc.trimmingCharacters(in: .newlines)
+                    nextContent = (base.isEmpty ? "" : base + "\n\n") + "## \(sectionName)\n\n\(ctx.body)\n"
+                }
+            } else {
+                nextContent = "## \(sectionName)\n\n\(ctx.body)\n"
+            }
+        } else if appendMode && !prevDoc.isEmpty {
+            let base = prevDoc.trimmingCharacters(in: .newlines)
+            nextContent = base + "\n\n" + ctx.body + "\n"
+        }
+
+        let res = writeFile(target: target, rel: rel, content: nextContent, info: tagInfo, dryRun: ctx.dryRun)
         if res.ok && !ctx.dryRun {
             appendAuditLog(root: ctx.root, file: "docs-audit.log", title: "## @@docs: \(rel) \(tagInfo)", body: ctx.body, source: ctx.source, dryRun: false)
         }
