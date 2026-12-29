@@ -76,7 +76,9 @@ Multiple read commands in a single AI reply merge automatically into one `# CONT
 - `## @@move: <old_path> -> <new_path>` *(FR: `@@déplacer`)* — Move/rename (`git mv` when tracked).
 - `## @@delete: <relative_path>` *(FR: `@@supprimer`)* — Safely moves file to macOS Trash (saves undo snapshot first).
 - `## @@restore[: latest|<filename>]` *(FR: `@@restaurer`)* — Rolls back the last mutated batch or a specific file from atomic undo snapshots.
-- `## @@docs: <subpath_under_docs>` *(FR: `@@notes`)* — Saves Markdown notes inside your project's configured docs folder (use `dump/YYYY-MM-DD_topic` for working notes).
+- `## @@docs: <subpath_under_docs> [#append] [#section=<Heading>]` *(FR: `@@notes`)* — Saves, appends, or inserts Markdown notes under a heading inside your project's configured docs folder.
+- `## @@doc-ops: <file.md>` *(aliases: `@@doc-edit`, `@@md-ops`)* — Token-minimal structural Markdown edits (`add-title:`, `sub-title:`, `rename-title:`, `level:`, `move-section:`, `remove-section:`, `set-section:`, `para:`, `edit-para:`, `remove-para:`, `point:`, `sub-point:`, `edit-point:`, `remove-point:`, `table-add:`, `table-set:`, `table-del:`, `meta:`, `tags-add:`, `toc:`) with automatic undo snapshots; pair with `@@read: file.md::outline` and `::S2.1` / `::S2.p1`.
+- `## @@doc-add: <file.md> | <Section|S2|#end> | <text>` · `## @@doc-toc: <file.md>` — One-line bullet/paragraph append (`#para`) and Table of Contents refresh.
 
 ---
 
@@ -90,17 +92,16 @@ Multiple read commands in a single AI reply merge automatically into one `# CONT
 
 ## 5. Goals v3 (`@@goal*`) & Rich UI Blocks
 
-Goals are stored as real `.md` files (default App Support or custom folder per folder in **Settings**) and render natively as a clean, read-only view on the **Goals** tab (mutated strictly via AI `@@goal*` actions).
+Goals are stored as real `.md` files (default App Support or custom folder per folder in **Settings**) and render natively as a clean, read-only view on the **Goals** tab with breadcrumb & Sub-Goal drill-down cards (mutated strictly via AI `@@goal*` actions).
 
 - `## @@ai: <Name>` — Attributes goal edits to an AI name.
-- `## @@goal: <Title> [#append]` — Create/overwrite a goal (or `#append`).
-- `## @@goal-tree` · `## @@goal-read[: <Title|all>]` *(hierarchical Step Index `1`, `1.1`, `1.1.1`, child progress & `~duration` rollups)* · `## @@goal-next[: Title]` · `## @@goal-search: <query>`.
+- `## @@goal: <Title> [#append] [#parent=<ParentGoal>]` · `## @@goal-child: <ParentGoal> | <ChildTitle>` · `## @@goal-link: <ParentGoal> -> <ChildGoal>` · `## @@goal-unlink: <ChildGoal>` — Create & organize nested **Goal of Goals** trees (`Parent Goal -> Child Goal -> Step Bundle`).
+- `## @@goal-tree` *(recursive tree with rolled-up counts & time)* · `## @@goal-read[: <Title|all>] [#deep]` *(hierarchical Step Index `1`, `1.1`, `1.1.1`, sub-goals & `~duration` rollups)* · `## @@goal-next[: Title]` · `## @@goal-search: <query>`.
 - `## @@goal-check: [Title] | <1,1.1..1.4|1.*|group:Name|all|query> [| note] [#cascade]` · `## @@goal-uncheck` · `## @@goal-toggle` — Tick/untick/toggle steps with auto-parent sync.
 - `## @@goal-add: [Title] | <parent_id|group:Name> | <Step ~dur> [| note]` · `## @@goal-group: [Title] | <Group Name>` — Add top-level or tab-indented child steps in one line.
 - `## @@goal-tasks[: Title]` — Token-minimal batch ops (no `replace` needed): `done:`, `todo:`, `toggle:`, `done-tree:`, `todo-tree:`, `sub:`, `after:`, `before:`, `indent:`, `outdent:`, `move:`, `time:` (`45m`/`+15m`/`-10m`/`0`), `add:`, `note:`, `rename:`, `remove:`, `group:`, `done-group:`, `done-all`.
-- **Time, Calendar & Reminders Bridge:** `## @@goal-timer: [Title] | <1.1.2|next> [| dur]` · `## @@goal-schedule: [Title] [| timed|leaves|refs] [| range] [| HH:mm-HH:mm] [#preview]` *(supports `buffer:`, `calendar:`, `prefer: morning|afternoon|evening`, `chunk:`, `default_duration:`)* · `## @@goal-unschedule: [Title] [| refs|all]` · `## @@goal-remind: [Title] [| refs|leaves|all] [| list] [| low|med|high]` · `## @@goal-sync[: Title] [#cal]` · `## @@goal-time-report[: Title]`.
+- **Calendar & Reminders Bridge:** `## @@goal-schedule: [Title] [| timed|leaves|refs] [| range] [| HH:mm-HH:mm] [#preview]` *(supports `buffer:`, `calendar:`, `prefer: morning|afternoon|evening`, `chunk:`, `default_duration:`)* · `## @@goal-unschedule: [Title] [| refs|all]` · `## @@goal-remind: [Title] [| refs|leaves|all] [| list] [| low|med|high]` · `## @@goal-sync[: Title] [#cal]` · `## @@goal-time-report[: Title]`.
 - `## @@goal-replace: <Title>` · `## @@goal-insert: <Title> after <anchor>` · `## @@goal-move: <old> -> <new>` · `## @@goal-delete: <Title>` *(legacy `@@plan*` aliases are also supported)*.
-
 ### Rich UI Elements Supported Inside Goals
 - Tab-indented (`\t`) `- [ ]` / `- [x]` nested checkboxes (`1 → 1.1 → 1.1.1`) with optional `~45m` / `~1h30m` duration badges (plus `- []`, `-todo:`, `task:`, `done:` normalization).
 - ```` ```chart ```` JSON charts (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`; accepts both `"data": [{"label","value"}]` and `"labels"`+`"values"` arrays) that reflow automatically with window width.
@@ -129,20 +130,22 @@ All integrations spin up only when called (**0% background RAM/CPU**). All reads
 
 ### Calendar (`EventKit` — Synced Google & iCloud Calendars)
 All date/range params accept `today`, `yesterday`, `tomorrow`, weekdays (`monday`, `last monday`, `next sunday`), `week` / `last-week` / `next-week`, `Nd`, `-Nd`, `YYYY-MM-DD`, `YYYY-MM-DD HH:mm`, and `A..B` ranges (including sub-day windows like `2026-12-24 12:00..2026-12-24 19:00`).
-- `## @@calendar-list` — List available calendars (marks default and read-only).
-- `## @@calendar-read[: <range>]` — Read events grouped by day with unique occurrence IDs (`[#hex]`), conflict warnings, and booked-hours summary.
+- `## @@calendar-list` — List available calendars with color hex, account source/type, default/read-only badges, and creatable sources.
+- `## @@calendar-cal-create: <Name> [| <color>] [| <source>]` — Create a new Apple Calendar (supports named colors or `#RRGGBB`).
+- `## @@calendar-cal-edit: <Name> [| <new_name>] [| <color>]` — Rename or recolor an existing writable calendar.
+- `## @@calendar-cal-delete: <Name>` — Delete a non-default writable calendar after confirmation.
+- `## @@calendar-read[: <range>]` — Read events grouped by day with `[#hex]` IDs, `🔁` recurrence info, conflict warnings, and booked-hours summary.
 - `## @@calendar-find: <query|id:hex> [| <range>]` — Search title, location, notes, or exact occurrence ID.
 - `## @@calendar-free[: <range>] [| <min_min>] [| <HH:mm-HH:mm>]` — Exact Swift interval-merging gap finder (e.g., `## @@calendar-free: tomorrow | 30 | 07:00-22:00`).
 - `## @@calendar-conflicts[: <range> | <min_buffer_min>]` — Surface overlapping events and tight transitions.
-- `## @@calendar-add: <Title> | <YYYY-MM-DD HH:mm> [| <dur>] [| <calendar>] [| <location>] [#no-conflict]` — Warns on overlap (blocks with `#no-conflict`). Body accepts plain notes or `key: value` (`buffer:`, `alert:`, `all_day:`, `repeat: daily|weekly|weekdays|monthly`, `notes:`).
-- `## @@calendar-place: <Title> | <dur> [| <range>] [| <HH:mm-HH:mm>]` — Auto-places into the best free slot respecting `buffer:`, `prefer: morning|afternoon|evening|earliest|latest`, `calendar:`, `location:`, `alert:`, `notes:`.
-- `## @@calendar-edit: <query|id:hex> [| <scope>]` — Body `key: value` lines (`title:`, `start:`, `end:`, `duration:`, `calendar:`, `location:`, `notes:`, `scope:`).
-- `## @@calendar-move: <query|id:hex> | <new_start> [| <new_duration_min>]` — Reschedule event with conflict check.
+- `## @@calendar-add: <Title> | <YYYY-MM-DD HH:mm> [| <dur>] [| <calendar>] [| <location>] [#no-conflict]` — Warns on overlap (blocks with `#no-conflict`). Body accepts plain notes or `key: value` (`buffer:`, `alert:`, `all_day:`, `repeat: daily|weekly|biweekly|weekdays|weekends|monthly|yearly|every N...`, `days: mon,wed,fri`, `until: YYYY-MM-DD`, `count: N`, `notes:`).
+- `## @@calendar-place: <Title> | <dur> [| <range>] [| <HH:mm-HH:mm>]` — Auto-places into the best free slot respecting `buffer:`, `prefer: morning|afternoon|evening|earliest|latest`, `calendar:`, `location:`, `alert:`, `repeat:`, `notes:`.
+- `## @@calendar-edit: <query|id:hex> [| <scope>]` — Body `key: value` lines (`title:`, `start:`, `end:`, `duration:`, `calendar:`, `location:`, `notes:`, `repeat:` or `repeat: none`, `days:`, `until:`, `count:`, `alert:`, `all_day:`, `span: this|future`, `scope:`).
+- `## @@calendar-move: <query|id:hex> | <new_start> [| <new_duration_min>] [| <this|future>]` — Reschedule single event or recurring series (`| future` / `#future`) with conflict check.
 - `## @@calendar-delete: <query|id:hex> [| <date|range>] [| <calendar>] [#all]` — Chronologically sorted delete (saves snapshot to `calendar-undo.json`).
 - `## @@calendar-clear: <date|range> [| <calendar>] [#preview]` — Clear a day, weekday span, or sub-day window (requires explicit range; optional body `exclude:`, `only:`, `include_all_day:`, `span: this|future`; saves snapshot to `calendar-undo.json`).
 - `## @@calendar-undo` — Restore the last deleted/cleared calendar batch.
 - `## @@calendar-batch [#preview]` — Preview and apply multiple `add:`, `move:`, `delete:` lines together with external and intra-batch conflict checks.
-
 ### Reminders (`EventKit`)
 - `## @@reminders-lists` — List all reminder lists.
 - `## @@reminders-read[: all|today|tomorrow|overdue|completed|<list>]` — Read reminders.
@@ -151,13 +154,6 @@ All date/range params accept `today`, `yesterday`, `tomorrow`, weekdays (`monday
 - `## @@reminders-edit: <query>` — Body `key: value` lines (`title:`, `due:`, `list:`, `priority:`, `notes:`, `done:`).
 - `## @@reminders-move: <query> -> <target_list>` — Move between lists.
 - `## @@reminders-done: <query>` / `## @@reminders-undo: <query>` / `## @@reminders-delete: <query>`.
-
-### Focus / Pomodoro Timers (Clip Dump Built-In)
-- `## @@timer-start: <duration> [| <label>]` — Accepts `25m`, `1h30m`, `90s`, `05:00`, or bare minutes. Fires a native macOS notification with Clip Dump's icon + chime when finished and persists across restarts in `~/Library/Application Support/ClipDump/timers.json`. Inspect active timers via `## @@timer-list` or the Activity tab. *(Note: macOS Clock.app has no public API or AppleScript dictionary; use `@@shortcut` if you specifically want a Clock.app Shortcut.)*
-- `## @@timer-list` — List active & paused timers with remaining time.
-- `## @@timer-pause: <id_or_label|all>` · `## @@timer-resume: <id_or_label|all>`
-- `## @@timer-edit: <id_or_label> | <+5m|-2m|new_duration> [| <new_label>]`
-- `## @@timer-stop: <id_or_label|all>`
 
 ### Mail (`Mail.app`) & Messages with File Attachments
 File attachments are fully supported across **Mail** and **Messages**. You can attach files using body lines (`attach: <path>`, `file: <path>`, `pj: <path>`) or trailing pipe syntax (`to | subject | file1, file2`). Paths can be workspace-relative (`docs/report.pdf`), home-relative (`~/Documents/notes.pdf`), absolute, or raw Finder `file://` URLs (with `%20` auto-decoded). Secret `.env*` files are blocked automatically.
