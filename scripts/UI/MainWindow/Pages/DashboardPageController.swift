@@ -1408,6 +1408,33 @@ final class DashboardPageController: NSObject {
         docStack.spacing = 12
         docStack.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 10, right: 0)
 
+        let ancestors = PlanStore.shared.ancestorPlans(of: plan, in: root.path)
+        if !ancestors.isEmpty {
+            let crumbRow = NSStackView()
+            crumbRow.orientation = .horizontal
+            crumbRow.alignment = .centerY
+            crumbRow.spacing = 4
+            for anc in ancestors {
+                let ancTitle = anc.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Goal" : anc.title
+                let btn = makeActionButton(ancTitle, symbol: "arrow.up.left", controlSize: .small) {
+                    PlanStore.shared.selectPlan(id: anc.id, for: root.path)
+                }
+                btn.isBordered = false
+                crumbRow.addArrangedSubview(btn)
+
+                let sepLbl = NSTextField(labelWithString: "›")
+                sepLbl.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+                sepLbl.textColor = .tertiaryLabelColor
+                crumbRow.addArrangedSubview(sepLbl)
+            }
+            let curCrumb = NSTextField(labelWithString: plan.title.isEmpty ? "Untitled Goal" : plan.title)
+            curCrumb.font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+            curCrumb.textColor = .secondaryLabelColor
+            curCrumb.lineBreakMode = .byTruncatingTail
+            crumbRow.addArrangedSubview(curCrumb)
+            docStack.addArrangedSubview(crumbRow)
+        }
+
         let displayTitle = plan.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Goal" : plan.title
         let pTitle = NSTextField(wrappingLabelWithString: displayTitle)
         pTitle.font = NSFont.systemFont(ofSize: 22, weight: .bold)
@@ -1418,8 +1445,15 @@ final class DashboardPageController: NSObject {
         docStack.addArrangedSubview(pTitle)
         pTitle.widthAnchor.constraint(equalTo: docStack.widthAnchor).isActive = true
 
-        let rem_label = plan.remainingMinutes > 0 ? " · ~\(format_plan_duration_label(plan.remainingMinutes)) \(L10n.t("left", "restant"))" : ""
-        let tasksMeta = plan.tasks.isEmpty ? "" : " · \(plan.doneCount)/\(plan.tasks.count) \(L10n.t("done", "terminées"))\(rem_label)"
+        let children = PlanStore.shared.childPlans(of: plan, in: root.path)
+        let rolled = PlanStore.shared.rolledUpStats(for: plan, in: root.path)
+        let displayDone = rolled.subGoalCount > 0 ? rolled.done : plan.doneCount
+        let displayTotal = rolled.subGoalCount > 0 ? rolled.total : plan.tasks.count
+        let displayRem = rolled.subGoalCount > 0 ? rolled.remainingMinutes : plan.remainingMinutes
+
+        let rem_label = displayRem > 0 ? " · ~\(format_plan_duration_label(displayRem)) \(L10n.t("left", "restant"))" : ""
+        let treeTag = rolled.subGoalCount > 0 ? " (\(rolled.subGoalCount) \(L10n.t("sub-goals", "sous-objectifs")))" : ""
+        let tasksMeta = displayTotal > 0 ? " · \(displayDone)/\(displayTotal) \(L10n.t("done", "terminées"))\(treeTag)\(rem_label)" : ""
         let metaStr = "\(plan.authorAI.isEmpty ? "AI" : plan.authorAI) · \(relativeTimeString(from: plan.updatedAt))\(tasksMeta)"
         let pMeta = NSTextField(labelWithString: metaStr)
         pMeta.font = NSFont.systemFont(ofSize: 12)
@@ -1428,8 +1462,8 @@ final class DashboardPageController: NSObject {
         pMeta.isSelectable = false
         docStack.addArrangedSubview(pMeta)
 
-        if !plan.tasks.isEmpty {
-            let pct = Double(plan.doneCount) / Double(max(1, plan.tasks.count))
+        if displayTotal > 0 {
+            let pct = Double(displayDone) / Double(max(1, displayTotal))
             let barTrack = NSView()
             barTrack.wantsLayer = true
             barTrack.layer?.cornerRadius = 3
@@ -1455,6 +1489,47 @@ final class DashboardPageController: NSObject {
             barTrack.widthAnchor.constraint(equalTo: docStack.widthAnchor).isActive = true
         }
 
+        if !children.isEmpty {
+            let subHdr = NSTextField(labelWithString: L10n.t("Sub-Goals (\(children.count))", "Sous-objectifs (\(children.count))"))
+            subHdr.font = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+            subHdr.textColor = .secondaryLabelColor
+            docStack.addArrangedSubview(subHdr)
+
+            for child in children {
+                let cStats = PlanStore.shared.rolledUpStats(for: child, in: root.path)
+                let cRow = NSStackView()
+                cRow.orientation = .horizontal
+                cRow.alignment = .centerY
+                cRow.spacing = 10
+                cRow.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+
+                let cTitle = child.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Goal" : child.title
+                let cBtn = makeActionButton(cTitle, symbol: "arrow.turn.down.right", controlSize: .regular) {
+                    PlanStore.shared.selectPlan(id: child.id, for: root.path)
+                }
+                cBtn.isBordered = false
+                cRow.addArrangedSubview(cBtn)
+
+                let cSp = NSView(); cSp.setContentHuggingPriority(.init(1), for: .horizontal)
+                cRow.addArrangedSubview(cSp)
+
+                var badges: [String] = []
+                if cStats.total > 0 { badges.append("\(cStats.done)/\(cStats.total)") }
+                if cStats.subGoalCount > 0 { badges.append("\(cStats.subGoalCount) sub") }
+                if cStats.remainingMinutes > 0 { badges.append("~\(format_plan_duration_label(cStats.remainingMinutes))") }
+                if !badges.isEmpty {
+                    let bLbl = NSTextField(labelWithString: badges.joined(separator: " · "))
+                    bLbl.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+                    bLbl.textColor = (cStats.total > 0 && cStats.done == cStats.total) ? .systemGreen : .secondaryLabelColor
+                    cRow.addArrangedSubview(bLbl)
+                }
+
+                let cCard = makeGlassCardBox(highlighted: false, innerStack: cRow)
+                docStack.addArrangedSubview(cCard)
+                cCard.widthAnchor.constraint(equalTo: docStack.widthAnchor).isActive = true
+            }
+        }
+
         // Read-only Markdown UI blocks (Mermaid graphs, hierarchical steps, callouts, tables, prose)
         let renderedStack = buildMarkdownDocumentStack(
             markdown: plan.content,
@@ -1473,21 +1548,24 @@ final class DashboardPageController: NSObject {
             goalPopup.isHidden = true
             return
         }
-        let allPlans = PlanStore.shared.plans(for: rootPath)
-        guard !allPlans.isEmpty else {
+        let ordered = PlanStore.shared.orderedHierarchyList(for: rootPath)
+        guard !ordered.isEmpty else {
             goalPopup.isHidden = true
             return
         }
         goalPopup.isHidden = false
         let selectedPlan = PlanStore.shared.activePlan(for: rootPath)
-        for p in allPlans {
+        for itemNode in ordered {
+            let p = itemNode.plan
+            let prefix = itemNode.depth > 0 ? String(repeating: "  ", count: itemNode.depth) + "↳ " : ""
             let title = p.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Goal" : p.title
-            let prog = p.tasks.isEmpty ? "" : " (\(p.doneCount)/\(p.tasks.count))"
-            let item = NSMenuItem(title: "\(title)\(prog)", action: nil, keyEquivalent: "")
+            let stats = PlanStore.shared.rolledUpStats(for: p, in: rootPath)
+            let prog = stats.total > 0 ? " (\(stats.done)/\(stats.total))" : ""
+            let item = NSMenuItem(title: "\(prefix)\(title)\(prog)", action: nil, keyEquivalent: "")
             item.representedObject = p.id
             goalPopup.menu?.addItem(item)
         }
-        if let sel = selectedPlan, let idx = allPlans.firstIndex(where: { $0.id == sel.id }) {
+        if let sel = selectedPlan, let idx = ordered.firstIndex(where: { $0.plan.id == sel.id }) {
             goalPopup.selectItem(at: idx)
         }
     }

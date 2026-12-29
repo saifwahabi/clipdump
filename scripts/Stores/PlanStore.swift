@@ -44,6 +44,7 @@ struct ProjectPlan: Codable, Equatable {
     let id: String
     var projectPath: String
     var relPath: String
+    var parentRelPath: String
     var title: String
     var goal: String
     var content: String
@@ -110,6 +111,7 @@ struct ProjectPlan: Codable, Equatable {
         id: String,
         projectPath: String,
         relPath: String = "",
+        parentRelPath: String = "",
         title: String,
         goal: String,
         content: String,
@@ -122,6 +124,7 @@ struct ProjectPlan: Codable, Equatable {
         self.id = id
         self.projectPath = projectPath
         self.relPath = relPath
+        self.parentRelPath = parentRelPath
         self.title = title
         self.goal = goal
         self.content = content
@@ -137,6 +140,7 @@ struct ProjectPlan: Codable, Equatable {
         self.id = try c.decode(String.self, forKey: .id)
         self.projectPath = try c.decode(String.self, forKey: .projectPath)
         self.relPath = try c.decodeIfPresent(String.self, forKey: .relPath) ?? ""
+        self.parentRelPath = try c.decodeIfPresent(String.self, forKey: .parentRelPath) ?? ""
         self.title = try c.decode(String.self, forKey: .title)
         self.goal = try c.decodeIfPresent(String.self, forKey: .goal) ?? ""
         self.authorAI = try c.decodeIfPresent(String.self, forKey: .authorAI) ?? ""
@@ -289,7 +293,7 @@ final class PlanStore {
         return "\(projectPath)::\(relPath)"
     }
 
-    private func parsePlanMarkdown(_ raw: String, fileURL: URL, relPath: String) -> (title: String, authorAI: String, createdAt: Date, updatedAt: Date, isArchived: Bool, content: String) {
+    private func parsePlanMarkdown(_ raw: String, fileURL: URL, relPath: String) -> (title: String, parentRelPath: String, authorAI: String, createdAt: Date, updatedAt: Date, isArchived: Bool, content: String) {
         let normalized = normalizeText(raw)
         let lines = normalized.components(separatedBy: "\n")
         let vals = try? fileURL.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
@@ -298,6 +302,7 @@ final class PlanStore {
         let stem = fileURL.deletingPathExtension().lastPathComponent
 
         var title = ""
+        var parentRelPath = ""
         var authorAI = ""
         var createdAt = fileCreated
         var updatedAt = fileUpdated
@@ -320,6 +325,8 @@ final class PlanStore {
                     switch key {
                     case "title", "name":
                         if !val.isEmpty { title = val }
+                    case "parent", "parentgoal", "parentplan":
+                        parentRelPath = val
                     case "author", "authorai", "ai":
                         authorAI = val
                     case "created", "createdat":
@@ -350,25 +357,30 @@ final class PlanStore {
             title = stem
         }
 
-        return (title, authorAI, createdAt, updatedAt, isArchived, content)
+        return (title, parentRelPath, authorAI, createdAt, updatedAt, isArchived, content)
     }
 
     private func serializePlanMarkdown(_ plan: ProjectPlan) -> String {
         let iso = ISO8601DateFormatter()
         let safeTitle = plan.title.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let safeAuthor = plan.authorAI.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeParent = plan.parentRelPath.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanBody = plan.content.trimmingCharacters(in: .newlines)
-        return """
-        ---
-        title: \(safeTitle.isEmpty ? "Untitled Goal" : safeTitle)
-        author: \(safeAuthor)
-        created: \(iso.string(from: plan.createdAt))
-        updated: \(iso.string(from: plan.updatedAt))
-        archived: \(plan.isArchived ? "true" : "false")
-        ---
-
-        \(cleanBody)
-        """ + "\n"
+        var fmLines = [
+            "---",
+            "title: \(safeTitle.isEmpty ? "Untitled Goal" : safeTitle)"
+        ]
+        if !safeParent.isEmpty {
+            fmLines.append("parent: \(safeParent)")
+        }
+        fmLines.append(contentsOf: [
+            "author: \(safeAuthor)",
+            "created: \(iso.string(from: plan.createdAt))",
+            "updated: \(iso.string(from: plan.updatedAt))",
+            "archived: \(plan.isArchived ? "true" : "false")",
+            "---"
+        ])
+        return fmLines.joined(separator: "\n") + "\n\n\(cleanBody)\n"
     }
 
     private func writePlanFileLocked(_ plan: ProjectPlan) {
@@ -421,6 +433,7 @@ final class PlanStore {
                     id: planId(projectPath: stdPath, relPath: rel),
                     projectPath: stdPath,
                     relPath: rel,
+                    parentRelPath: parsed.parentRelPath,
                     title: parsed.title,
                     goal: "",
                     content: parsed.content,
@@ -650,6 +663,17 @@ final class PlanStore {
         return lines.joined(separator: "\n")
     }
 
+    private func resolveParentRelPathLocked(in projectPlans: [ProjectPlan], query: String?) -> String? {
+        guard let raw = query?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let low = raw.lowercased()
+        if let exact = projectPlans.first(where: {
+            $0.title.lowercased() == low || $0.relPath.lowercased() == low || ($0.relPath as NSString).deletingPathExtension.lowercased() == low
+        }) {
+            return exact.relPath
+        }
+        return projectPlans.first(where: { $0.title.lowercased().contains(low) || $0.relPath.lowercased().contains(low) })?.relPath
+    }
+
     @discardableResult
     func upsertPlan(
         projectPath: String,
@@ -658,7 +682,9 @@ final class PlanStore {
         rawContent: String? = nil,
         items: [(title: String, done: Bool)],
         authorAI: String,
-        append: Bool = false
+        append: Bool = false,
+        parentQuery: String? = nil,
+        selectOnSave: Bool = true
     ) -> ProjectPlan {
         let now = Date()
         let stdProject = URL(fileURLWithPath: projectPath).standardizedFileURL.path
@@ -669,6 +695,7 @@ final class PlanStore {
         let result: ProjectPlan = queue.sync {
             let projectPlans = reloadProjectLocked(projectPath: stdProject)
             let dir = resolvePlansDirectoryLocked(projectPath: stdProject)
+            let resolvedParent = resolveParentRelPathLocked(in: projectPlans, query: parentQuery)
 
             if append, var existing = projectPlans.first(where: {
                 !$0.isArchived && (cleanTitle.isEmpty || $0.title.lowercased() == resolvedTitle.lowercased() || $0.relPath.lowercased() == resolvedTitle.lowercased())
@@ -683,12 +710,15 @@ final class PlanStore {
                         ? addition
                         : existing.content.trimmingCharacters(in: .newlines) + "\n\n" + addition
                 }
+                if let rp = resolvedParent, rp != existing.relPath { existing.parentRelPath = rp }
                 existing.tasks = syncTasksFromContent(existing.content, existing: existing.tasks, now: now, defaultAI: authorAI)
                 existing.updatedAt = now
                 if !authorAI.isEmpty { existing.authorAI = authorAI }
                 writePlanFileLocked(existing)
-                _selectedByProject[stdProject] = existing.relPath
-                saveStateLocked()
+                if selectOnSave {
+                    _selectedByProject[stdProject] = existing.relPath
+                    saveStateLocked()
+                }
                 _ = reloadProjectLocked(projectPath: stdProject)
                 return existing
             }
@@ -704,12 +734,15 @@ final class PlanStore {
             }) {
                 existing.isArchived = false
                 existing.content = proseOnly
+                if let rp = resolvedParent, rp != existing.relPath { existing.parentRelPath = rp }
                 existing.tasks = syncTasksFromContent(proseOnly, existing: existing.tasks, now: now, defaultAI: authorAI)
                 existing.updatedAt = now
                 if !authorAI.isEmpty { existing.authorAI = authorAI }
                 writePlanFileLocked(existing)
-                _selectedByProject[stdProject] = existing.relPath
-                saveStateLocked()
+                if selectOnSave {
+                    _selectedByProject[stdProject] = existing.relPath
+                    saveStateLocked()
+                }
                 _ = reloadProjectLocked(projectPath: stdProject)
                 return existing
             }
@@ -721,6 +754,7 @@ final class PlanStore {
                 id: planId(projectPath: stdProject, relPath: rel),
                 projectPath: stdProject,
                 relPath: rel,
+                parentRelPath: resolvedParent ?? "",
                 title: resolvedTitle,
                 goal: goal.trimmingCharacters(in: .whitespacesAndNewlines),
                 content: proseOnly,
@@ -731,13 +765,196 @@ final class PlanStore {
                 isArchived: false
             )
             writePlanFileLocked(created)
-            _selectedByProject[stdProject] = rel
-            saveStateLocked()
+            if selectOnSave {
+                _selectedByProject[stdProject] = rel
+                saveStateLocked()
+            }
             _ = reloadProjectLocked(projectPath: stdProject)
             return created
         }
         notifyChange()
         return result
+    }
+
+    // --- GOAL OF GOALS HIERARCHY HELPERS ---
+
+    func childPlans(of parent: ProjectPlan, in projectPath: String) -> [ProjectPlan] {
+        let list = plans(for: projectPath)
+        let targetRel = parent.relPath.lowercased()
+        return list.filter { !$0.parentRelPath.isEmpty && $0.parentRelPath.lowercased() == targetRel }
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    func parentPlan(of child: ProjectPlan, in projectPath: String) -> ProjectPlan? {
+        let pRel = child.parentRelPath.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !pRel.isEmpty else { return nil }
+        let list = plans(for: projectPath)
+        return list.first {
+            $0.relPath.lowercased() == pRel ||
+            ($0.relPath as NSString).deletingPathExtension.lowercased() == pRel ||
+            $0.title.lowercased() == pRel
+        }
+    }
+
+    func ancestorPlans(of plan: ProjectPlan, in projectPath: String) -> [ProjectPlan] {
+        var chain: [ProjectPlan] = []
+        var visited = Set<String>([plan.relPath.lowercased()])
+        var cursor = plan
+        while let p = parentPlan(of: cursor, in: projectPath) {
+            let key = p.relPath.lowercased()
+            if visited.contains(key) { break }
+            visited.insert(key)
+            chain.insert(p, at: 0)
+            cursor = p
+        }
+        return chain
+    }
+
+    func rolledUpStats(for plan: ProjectPlan, in projectPath: String) -> (done: Int, total: Int, remainingMinutes: Int, subGoalCount: Int) {
+        let all = plans(for: projectPath)
+        var visited = Set<String>()
+        func walk(_ node: ProjectPlan) -> (done: Int, total: Int, rem: Int, subs: Int) {
+            let key = node.relPath.lowercased()
+            if visited.contains(key) { return (0, 0, 0, 0) }
+            visited.insert(key)
+            var d = node.doneCount
+            var t = node.tasks.count
+            var r = node.remainingMinutes
+            var s = 0
+            let children = all.filter { !$0.parentRelPath.isEmpty && $0.parentRelPath.lowercased() == key }
+            for ch in children {
+                let sub = walk(ch)
+                d += sub.done
+                t += sub.total
+                r += sub.rem
+                s += 1 + sub.subs
+            }
+            return (d, t, r, s)
+        }
+        let res = walk(plan)
+        return (res.done, res.total, res.rem, res.subs)
+    }
+
+    func orderedHierarchyList(for projectPath: String) -> [(plan: ProjectPlan, depth: Int)] {
+        let all = plans(for: projectPath)
+        let byRel = Dictionary(uniqueKeysWithValues: all.map { ($0.relPath.lowercased(), $0) })
+        let roots = all.filter { p in
+            let pr = p.parentRelPath.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return pr.isEmpty || byRel[pr] == nil || pr == p.relPath.lowercased()
+        }
+        var out: [(ProjectPlan, Int)] = []
+        var visited = Set<String>()
+        func dfs(_ node: ProjectPlan, depth: Int) {
+            let key = node.relPath.lowercased()
+            if visited.contains(key) { return }
+            visited.insert(key)
+            out.append((node, depth))
+            let children = all.filter { $0.parentRelPath.lowercased() == key }.sorted { $0.createdAt < $1.createdAt }
+            for ch in children { dfs(ch, depth: depth + 1) }
+        }
+        for r in roots { dfs(r, depth: 0) }
+        for leftover in all where !visited.contains(leftover.relPath.lowercased()) {
+            dfs(leftover, depth: 0)
+        }
+        return out
+    }
+
+    func createChildPlan(
+        projectPath: String,
+        parentQuery: String,
+        childTitle: String,
+        goal: String,
+        rawContent: String,
+        items: [(title: String, done: Bool)],
+        byAI: String
+    ) -> (ok: Bool, parentTitle: String, child: ProjectPlan?, error: String) {
+        let stdProject = URL(fileURLWithPath: projectPath).standardizedFileURL.path
+        let matches = matchingPlans(projectPath: stdProject, query: parentQuery)
+        guard let parent = matches.first else {
+            return (false, parentQuery, nil, parentQuery.isEmpty ? "no active parent goal found" : "no parent goal matched '\(parentQuery)'")
+        }
+        let cleanChild = childTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanChild.isEmpty else {
+            return (false, parent.title, nil, "child goal title cannot be empty")
+        }
+        let child = upsertPlan(
+            projectPath: stdProject,
+            title: cleanChild,
+            goal: goal,
+            rawContent: rawContent,
+            items: items,
+            authorAI: byAI,
+            append: false,
+            parentQuery: parent.relPath,
+            selectOnSave: false
+        )
+        return (true, parent.title, child, "")
+    }
+
+    func linkPlan(projectPath: String, parentQuery: String, childQuery: String) -> (ok: Bool, detail: String, error: String) {
+        let stdProject = URL(fileURLWithPath: projectPath).standardizedFileURL.path
+        var outcome: (Bool, String, String) = (false, "", "goal not found")
+        queue.sync {
+            guard let pIdx = findPlanIndexLocked(projectPath: stdProject, query: parentQuery) else {
+                outcome = (false, "", "parent goal not found: '\(parentQuery)'")
+                return
+            }
+            guard let cIdx = findPlanIndexLocked(projectPath: stdProject, query: childQuery) else {
+                outcome = (false, "", "child goal not found: '\(childQuery)'")
+                return
+            }
+            let parent = _plans[pIdx]
+            let child = _plans[cIdx]
+            if parent.relPath == child.relPath {
+                outcome = (false, "", "cannot link a goal to itself")
+                return
+            }
+            // Prevent cycle: walk upward from parent to ensure child is not an ancestor
+            var cursor = parent
+            var guardSet = Set<String>([parent.relPath.lowercased()])
+            while !cursor.parentRelPath.isEmpty {
+                let pRel = cursor.parentRelPath.lowercased()
+                if pRel == child.relPath.lowercased() {
+                    outcome = (false, "", "cannot create cyclic goal hierarchy")
+                    return
+                }
+                if guardSet.contains(pRel) { break }
+                guardSet.insert(pRel)
+                if let next = _plans.first(where: { $0.projectPath == stdProject && $0.relPath.lowercased() == pRel }) {
+                    cursor = next
+                } else {
+                    break
+                }
+            }
+            _plans[cIdx].parentRelPath = parent.relPath
+            _plans[cIdx].updatedAt = Date()
+            writePlanFileLocked(_plans[cIdx])
+            invalidateProjectCacheLocked(projectPath: stdProject)
+            _ = reloadProjectLocked(projectPath: stdProject, force: true)
+            outcome = (true, "\(child.title) -> under \(parent.title)", "")
+        }
+        if outcome.0 { notifyChange() }
+        return outcome
+    }
+
+    func unlinkPlan(projectPath: String, childQuery: String) -> (ok: Bool, detail: String, error: String) {
+        let stdProject = URL(fileURLWithPath: projectPath).standardizedFileURL.path
+        var outcome: (Bool, String, String) = (false, "", "goal not found")
+        queue.sync {
+            guard let cIdx = findPlanIndexLocked(projectPath: stdProject, query: childQuery) else {
+                outcome = (false, "", "goal not found: '\(childQuery)'")
+                return
+            }
+            let child = _plans[cIdx]
+            _plans[cIdx].parentRelPath = ""
+            _plans[cIdx].updatedAt = Date()
+            writePlanFileLocked(_plans[cIdx])
+            invalidateProjectCacheLocked(projectPath: stdProject)
+            _ = reloadProjectLocked(projectPath: stdProject, force: true)
+            outcome = (true, "unlinked '\(child.title)' to root", "")
+        }
+        if outcome.0 { notifyChange() }
+        return outcome
     }
 
     private func syncTasksFromContent(_ content: String, existing: [PlanTask], now: Date, defaultAI: String) -> [PlanTask] {
@@ -1895,20 +2112,31 @@ final class PlanStore {
     }
 
     func buildPlanTreeText(projectPath: String, filter: String = "") -> String {
-        let list = filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? plans(for: projectPath)
-            : matchingPlans(projectPath: projectPath, query: filter)
+        let cleanFilter = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ordered: [(plan: ProjectPlan, depth: Int)] = cleanFilter.isEmpty
+            ? orderedHierarchyList(for: projectPath)
+            : matchingPlans(projectPath: projectPath, query: cleanFilter).map { ($0, 0) }
         let activeId = activePlan(for: projectPath)?.id
         let loc = displayLocation(for: projectPath)
-        if list.isEmpty {
+        if ordered.isEmpty {
             return "\(loc)/\n  (no goals created yet)"
         }
         var lines: [String] = ["\(loc)/"]
-        for p in list {
+        for item in ordered {
+            let p = item.plan
+            let indent = String(repeating: "  ", count: item.depth)
             let marker = (p.id == activeId) ? "* " : "  "
-            let prog = p.tasks.isEmpty ? "" : " [\(p.doneCount)/\(p.tasks.count)]"
+            let ownProg = p.tasks.isEmpty ? "" : " [\(p.doneCount)/\(p.tasks.count)]"
+            let rolled = rolledUpStats(for: p, in: projectPath)
+            let treeNote: String
+            if rolled.subGoalCount > 0 {
+                let remStr = rolled.remainingMinutes > 0 ? " · ~\(format_plan_duration_label(rolled.remainingMinutes)) left" : ""
+                treeNote = " (tree: \(rolled.done)/\(rolled.total)\(remStr) · \(rolled.subGoalCount) sub)"
+            } else {
+                treeNote = p.remainingMinutes > 0 ? " (~\(format_plan_duration_label(p.remainingMinutes)) left)" : ""
+            }
             let author = p.authorAI.isEmpty ? "" : " · by \(p.authorAI)"
-            lines.append("\(marker)- \(p.relPath) - \"\(p.title)\"\(prog)\(author)")
+            lines.append("\(marker)\(indent)- \(p.relPath) - \"\(p.title)\"\(ownProg)\(treeNote)\(author)")
         }
         return lines.joined(separator: "\n")
     }
@@ -2017,6 +2245,7 @@ final class PlanStore {
                     id: planId(projectPath: stdProject, relPath: cleanNew),
                     projectPath: stdProject,
                     relPath: cleanNew,
+                    parentRelPath: plan.parentRelPath,
                     title: plan.title,
                     goal: plan.goal,
                     content: plan.content,
@@ -2026,6 +2255,10 @@ final class PlanStore {
                     tasks: plan.tasks,
                     isArchived: plan.isArchived
                 ))
+                for i in _plans.indices where _plans[i].projectPath == stdProject && _plans[i].parentRelPath == oldRel {
+                    _plans[i].parentRelPath = cleanNew
+                    writePlanFileLocked(_plans[i])
+                }
                 if _selectedByProject[stdProject] == oldRel || _selectedByProject[stdProject] == plan.id {
                     _selectedByProject[stdProject] = cleanNew
                     saveStateLocked()
@@ -2074,11 +2307,22 @@ final class PlanStore {
         return outcome
     }
 
-    func exportPlanForAI(_ plan: ProjectPlan) -> String {
+    func exportPlanForAI(_ plan: ProjectPlan, deep: Bool = false) -> String {
+        var visited = Set<String>()
+        return exportPlanRecursive(plan, deep: deep, visited: &visited)
+    }
+
+    private func exportPlanRecursive(_ plan: ProjectPlan, deep: Bool, visited: inout Set<String>) -> String {
+        visited.insert(plan.relPath.lowercased())
         var lines: [String] = [
             "# GOAL: \(plan.title) (`\(plan.relPath)`)",
             "Source: dump-src"
         ]
+        let ancestors = ancestorPlans(of: plan, in: plan.projectPath)
+        if !ancestors.isEmpty {
+            let trail = (ancestors.map { $0.title } + [plan.title]).joined(separator: " › ")
+            lines.append("Path: \(trail)")
+        }
         if !plan.authorAI.isEmpty {
             lines.append("Last updated by: \(plan.authorAI)")
         }
@@ -2087,6 +2331,19 @@ final class PlanStore {
             lines.append(plan.content.trimmingCharacters(in: .newlines))
         }
         lines.append("")
+        let children = childPlans(of: plan, in: plan.projectPath)
+        if !children.isEmpty {
+            let rolled = rolledUpStats(for: plan, in: plan.projectPath)
+            let remAll = rolled.remainingMinutes > 0 ? " · ~\(format_plan_duration_label(rolled.remainingMinutes)) left" : ""
+            lines.append("### Sub-Goals (\(children.count) direct · tree total \(rolled.done)/\(rolled.total)\(remAll))")
+            for ch in children {
+                let chRolled = rolledUpStats(for: ch, in: plan.projectPath)
+                let remCh = chRolled.remainingMinutes > 0 ? " · ~\(format_plan_duration_label(chRolled.remainingMinutes)) left" : ""
+                let nestedTag = chRolled.subGoalCount > 0 ? " · \(chRolled.subGoalCount) sub-goal(s)" : ""
+                lines.append("- **\(ch.title)** (`\(ch.relPath)`) · `\(chRolled.done)/\(chRolled.total)`\(remCh)\(nestedTag)")
+            }
+            lines.append("")
+        }
         if !plan.tasks.isEmpty {
             let rem_str = plan.remainingMinutes > 0 ? " · ~\(format_plan_duration_label(plan.remainingMinutes)) left" : ""
             lines.append("### Task Index (\(plan.doneCount)/\(plan.tasks.count) done\(rem_str))")
@@ -2120,14 +2377,21 @@ final class PlanStore {
             lines.append("")
         }
         lines.append("> Goal v3 actions (also `@@plan-*`; target `1`, `1.1`, `1.1.1`, `1.*`, `leaves`, `next`, `group:<Name>`, `all`): `## @@goal-check: \(plan.title) | 1.1, 1.2 [#cascade]`, `## @@goal-uncheck`, `## @@goal-toggle`, `## @@goal-add: \(plan.title) | <parent_id|group:Name> | <Task ~dur>`, `## @@goal-tasks: \(plan.title)` (`done:`, `todo:`, `toggle:`, `done-tree:`, `sub:`, `after:`, `before:`, `indent:`, `outdent:`, `move:`, `time:`, `note:`, `rename:`, `remove:`), `## @@goal-next`, `## @@goal-schedule`, `## @@goal-unschedule`, `## @@goal-remind`, `## @@goal-sync`, `## @@goal-time-report`.")
-        lines.append("> Structural actions: `## @@goal: \(plan.title)` (create/update or `#append`), `## @@goal-replace: \(plan.title)`, `## @@goal-insert: \(plan.title) after <anchor>`, `## @@goal-move: \(plan.relPath) -> <new.md>`, `## @@goal-delete: \(plan.relPath)`, `## @@goal-tree`, `## @@goal-read`, `## @@goal-search: <query>`.")
+        lines.append("> Hierarchy & structural actions: `## @@goal-child: \(plan.title) | <Child Title>`, `## @@goal-link: <Parent> -> <Child>`, `## @@goal-unlink: <Child>`, `## @@goal: \(plan.title)` (`#append`, `#parent=<Title>`), `## @@goal-replace`, `## @@goal-insert`, `## @@goal-move`, `## @@goal-delete`, `## @@goal-tree`, `## @@goal-read: \(plan.title) [#deep]`, `## @@goal-search: <query>`.")
         lines.append("> Visual blocks supported inside goals: ```` ```chart ```` JSON (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`), ```` ```mermaid ```` (`flowchart` with `subgraph`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`), `> [!NOTE]`/`[!TIP]`/`[!WARNING]`/`[!IDEA]` callouts, Markdown tables, and tab-indented `- [ ]` checkboxes.")
+        if deep {
+            for ch in children where !visited.contains(ch.relPath.lowercased()) {
+                lines.append("")
+                lines.append("======================================================================")
+                lines.append(exportPlanRecursive(ch, deep: true, visited: &visited))
+            }
+        }
         return lines.joined(separator: "\n")
     }
 
-    func exportPlansBundleForAI(_ plans: [ProjectPlan]) -> String {
+    func exportPlansBundleForAI(_ plans: [ProjectPlan], deep: Bool = false) -> String {
         if plans.count == 1, let first = plans.first {
-            return exportPlanForAI(first)
+            return exportPlanForAI(first, deep: deep)
         }
         var chunks: [String] = ["# GOALS DUMP (\(plans.count) goals)", "Source: dump-src", ""]
         for p in plans {
