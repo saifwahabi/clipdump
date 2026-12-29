@@ -186,9 +186,11 @@ extension NativeLifeBridge {
                 ? "\(String(df.string(from: ev.startDate).prefix(10))) (all day)"
                 : "\(df.string(from: ev.startDate)) - \(String(df.string(from: ev.endDate).suffix(5)))"
             let loc = (ev.location ?? "").isEmpty ? "" : " @ \(ev.location!)"
+            let recSummary = describeRecurrence(ev.recurrenceRules)
+            let recTag = recSummary.isEmpty ? "" : " 🔁 \(recSummary)"
             let warn = conflictIDs.contains(sid) ? " ⚠️ conflict" : ""
             let note = (ev.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return "- [\(calName)] **\(ev.title ?? "Untitled")** · \(timeStr)\(loc)\(idTag)\(warn)" + (note.isEmpty ? "" : "\n  \(note.prefix(200))")
+            return "- [\(calName)] **\(ev.title ?? "Untitled")** · \(timeStr)\(loc)\(idTag)\(recTag)\(warn)" + (note.isEmpty ? "" : "\n  \(note.prefix(200))")
         }.joined(separator: "\n")
     }
 
@@ -199,43 +201,172 @@ extension NativeLifeBridge {
         return eC.year == tC.year && eC.month == tC.month && eC.day == tC.day && eC.hour == tC.hour && eC.minute == tC.minute
     }
 
-    private static func buildRecurrenceRule(_ raw: String) -> EKRecurrenceRule? {
+    private static func parseEKWeekday(_ raw: String) -> EKWeekday? {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "mon", "monday", "lundi", "lun", "mo": return .monday
+        case "tue", "tues", "tuesday", "mardi", "mar", "tu": return .tuesday
+        case "wed", "wednesday", "mercredi", "mer", "we": return .wednesday
+        case "thu", "thur", "thurs", "thursday", "jeudi", "jeu", "th": return .thursday
+        case "fri", "friday", "vendredi", "ven", "fr": return .friday
+        case "sat", "saturday", "samedi", "sam", "sa": return .saturday
+        case "sun", "sunday", "dimanche", "dim", "su": return .sunday
+        default: return nil
+        }
+    }
+
+    private static func weekdayShortLabel(_ wd: EKWeekday) -> String {
+        switch wd {
+        case .monday: return "Mon"
+        case .tuesday: return "Tue"
+        case .wednesday: return "Wed"
+        case .thursday: return "Thu"
+        case .friday: return "Fri"
+        case .saturday: return "Sat"
+        case .sunday: return "Sun"
+        @unknown default: return "?"
+        }
+    }
+
+    private static func describeRecurrence(_ rules: [EKRecurrenceRule]?) -> String {
+        guard let rule = rules?.first else { return "" }
+        let iv = max(1, rule.interval)
+        let freqLabel: String = {
+            switch rule.frequency {
+            case .daily:   return iv == 1 ? "Daily" : "Every \(iv)d"
+            case .weekly:  return iv == 1 ? "Weekly" : (iv == 2 ? "Biweekly" : "Every \(iv)w")
+            case .monthly: return iv == 1 ? "Monthly" : "Every \(iv)mo"
+            case .yearly:  return iv == 1 ? "Yearly" : "Every \(iv)y"
+            @unknown default: return "Recurring"
+            }
+        }()
+        var extra: [String] = []
+        if let days = rule.daysOfTheWeek, !days.isEmpty {
+            extra.append(days.map { weekdayShortLabel($0.dayOfTheWeek) }.joined(separator: ","))
+        }
+        if let end = rule.recurrenceEnd {
+            if let d = end.endDate {
+                let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+                extra.append("until \(df.string(from: d))")
+            } else if end.occurrenceCount > 0 {
+                extra.append("x\(end.occurrenceCount)")
+            }
+        }
+        return extra.isEmpty ? freqLabel : "\(freqLabel) (\(extra.joined(separator: " · ")))"
+    }
+
+    private static func buildRecurrenceRule(_ raw: String, daysRaw: String = "", untilRaw: String = "", countRaw: String = "") -> EKRecurrenceRule? {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !clean.isEmpty, !["none", "off", "clear", "false", "0"].contains(clean) else { return nil }
+
+        var recEnd: EKRecurrenceEnd? = nil
+        if !untilRaw.trimmingCharacters(in: .whitespaces).isEmpty, let endDate = parseDateFlexible(untilRaw) {
+            let eod = Calendar.current.date(bySettingHour: 23, minute: 59, second: 59, of: endDate) ?? endDate
+            recEnd = EKRecurrenceEnd(end: eod)
+        } else if let cnt = Int(countRaw.trimmingCharacters(in: .whitespaces)), cnt > 0 {
+            recEnd = EKRecurrenceEnd(occurrenceCount: cnt)
+        }
+
+        var parsedDays: [EKRecurrenceDayOfWeek]? = nil
+        if !daysRaw.trimmingCharacters(in: .whitespaces).isEmpty {
+            let list = daysRaw.components(separatedBy: CharacterSet(charactersIn: ", "))
+                .compactMap { parseEKWeekday($0) }
+                .map { EKRecurrenceDayOfWeek($0) }
+            if !list.isEmpty { parsedDays = list }
+        }
+
+        switch clean {
         case "daily", "quotidien":
-            return EKRecurrenceRule(recurrenceWith: .daily, interval: 1, end: nil)
+            return EKRecurrenceRule(recurrenceWith: .daily, interval: 1, end: recEnd)
         case "weekly", "hebdomadaire":
-            return EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, end: nil)
+            return EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: parsedDays, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: recEnd)
+        case "biweekly", "2w", "fortnightly":
+            return EKRecurrenceRule(recurrenceWith: .weekly, interval: 2, daysOfTheWeek: parsedDays, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: recEnd)
         case "weekdays", "semaine":
-            let days: [EKRecurrenceDayOfWeek] = [
-                EKRecurrenceDayOfWeek(.monday),
-                EKRecurrenceDayOfWeek(.tuesday),
-                EKRecurrenceDayOfWeek(.wednesday),
-                EKRecurrenceDayOfWeek(.thursday),
-                EKRecurrenceDayOfWeek(.friday)
-            ]
-            return EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: days, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: nil)
+            let days = parsedDays ?? [.monday, .tuesday, .wednesday, .thursday, .friday].map { EKRecurrenceDayOfWeek($0) }
+            return EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: days, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: recEnd)
+        case "weekends":
+            let days = parsedDays ?? [.saturday, .sunday].map { EKRecurrenceDayOfWeek($0) }
+            return EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: days, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: recEnd)
         case "monthly", "mensuel":
-            return EKRecurrenceRule(recurrenceWith: .monthly, interval: 1, end: nil)
+            return EKRecurrenceRule(recurrenceWith: .monthly, interval: 1, end: recEnd)
+        case "yearly", "annual", "annuel":
+            return EKRecurrenceRule(recurrenceWith: .yearly, interval: 1, end: recEnd)
         default:
+            if let rx = try? NSRegularExpression(pattern: #"^(?:every\s+)?(\d+)\s*(d|day|days|w|wk|week|weeks|m|mo|month|months|y|yr|year|years)$"#),
+               let m = rx.firstMatch(in: clean, range: NSRange(location: 0, length: (clean as NSString).length)) {
+                let ns = clean as NSString
+                let iv = max(1, Int(ns.substring(with: m.range(at: 1))) ?? 1)
+                let unit = ns.substring(with: m.range(at: 2))
+                let freq: EKRecurrenceFrequency = unit.hasPrefix("d") ? .daily : (unit.hasPrefix("w") ? .weekly : (unit.hasPrefix("m") ? .monthly : .yearly))
+                return EKRecurrenceRule(recurrenceWith: freq, interval: iv, daysOfTheWeek: freq == .weekly ? parsedDays : nil, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: recEnd)
+            }
+            let directDays = clean.components(separatedBy: CharacterSet(charactersIn: ", "))
+                .compactMap { parseEKWeekday($0) }
+                .map { EKRecurrenceDayOfWeek($0) }
+            if !directDays.isEmpty {
+                return EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: directDays, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: recEnd)
+            }
             return nil
         }
     }
 
-    private static func parseAddBody(_ rawBody: String) -> (notes: String, bufferMin: Int, alertMin: Int?, isAllDay: Bool, repeatRule: String, calendar: String, location: String) {
+    private static func parseCalendarColor(_ raw: String) -> CGColor? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !s.isEmpty else { return nil }
+        let named: [String: NSColor] = [
+            "red": .systemRed, "rouge": .systemRed,
+            "orange": .systemOrange,
+            "amber": .systemYellow, "yellow": .systemYellow, "jaune": .systemYellow,
+            "green": .systemGreen, "vert": .systemGreen,
+            "teal": .systemTeal,
+            "blue": .systemBlue, "bleu": .systemBlue,
+            "indigo": .systemIndigo,
+            "purple": .systemPurple, "violet": .systemPurple,
+            "pink": .systemPink, "rose": .systemPink,
+            "gray": .systemGray, "grey": .systemGray
+        ]
+        if let col = named[s] { return col.cgColor }
+        let hex = s.hasPrefix("#") ? String(s.dropFirst()) : s
+        if hex.count == 6, let val = UInt32(hex, radix: 16) {
+            let r = CGFloat((val >> 16) & 0xFF) / 255.0
+            let g = CGFloat((val >> 8) & 0xFF) / 255.0
+            let b = CGFloat(val & 0xFF) / 255.0
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor
+        }
+        return nil
+    }
+
+    private static func cgColorToHex(_ cg: CGColor?) -> String {
+        guard let cg = cg, let c = NSColor(cgColor: cg)?.usingColorSpace(.sRGB) else { return "" }
+        return String(format: "#%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
+    }
+
+    private static func sourceTypeLabel(_ t: EKSourceType) -> String {
+        switch t {
+        case .local:      return "Local"
+        case .exchange:   return "Exchange"
+        case .calDAV:     return "iCloud/CalDAV"
+        case .mobileMe:   return "MobileMe"
+        case .subscribed: return "Subscribed"
+        case .birthdays:  return "Birthdays"
+        @unknown default: return "Other"
+        }
+    }
+
+    private static func parseAddBody(_ rawBody: String) -> (notes: String, bufferMin: Int, alertMin: Int?, isAllDay: Bool, repeatRule: String, daysRaw: String, untilRaw: String, countRaw: String, calendar: String, location: String) {
         let trimmed = rawBody.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return ("", 0, nil, false, "", "", "") }
+        guard !trimmed.isEmpty else { return ("", 0, nil, false, "", "", "", "", "", "") }
         let kv = parseKeyValueBody(trimmed)
-        let structuredKeys: Set<String> = ["notes", "buffer", "alert", "all_day", "repeat", "calendar", "location"]
+        let structuredKeys: Set<String> = ["notes", "buffer", "alert", "all_day", "repeat", "days", "until", "count", "calendar", "location"]
         let hasStructured = kv.keys.contains(where: { structuredKeys.contains($0) })
         guard hasStructured else {
-            return (trimmed, 0, nil, false, "", "", "")
+            return (trimmed, 0, nil, false, "", "", "", "", "", "")
         }
         let notes = kv["notes"] ?? ""
         let bufferMin = max(0, kv["buffer"].flatMap { parseDurationMinutes($0) } ?? 0)
         let alertMin = kv["alert"].flatMap { Int($0.replacingOccurrences(of: "m", with: "").trimmingCharacters(in: .whitespaces)) }
         let isAllDay = kv["all_day"].map { parseBool($0, default: false) } ?? false
-        let repeatRule = kv["repeat"] ?? ""
-        return (notes, bufferMin, alertMin, isAllDay, repeatRule, kv["calendar"] ?? "", kv["location"] ?? "")
+        return (notes, bufferMin, alertMin, isAllDay, kv["repeat"] ?? "", kv["days"] ?? "", kv["until"] ?? "", kv["count"] ?? "", kv["calendar"] ?? "", kv["location"] ?? "")
     }
 
     private static func resolveWideEventSearchRange() -> (start: Date, end: Date, label: String) {
@@ -299,19 +430,156 @@ extension NativeLifeBridge {
     // --- CALENDAR ACTIONS ---
 
     static func calendarList() -> (ok: Bool, payload: String, summary: String, error: String) {
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "", "Calendar access denied.") }
         let cals = store.calendars(for: .event).sorted { $0.title.lowercased() < $1.title.lowercased() }
         let lines = cals.map { c in
             let rw = c.allowsContentModifications ? "" : " *(read-only)*"
             let def = c == store.defaultCalendarForNewEvents ? " *(default)*" : ""
-            return "- **\(c.title)** · \(c.source?.title ?? "Local")\(def)\(rw)"
+            let hex = cgColorToHex(c.cgColor)
+            let hexTag = hex.isEmpty ? "" : " `\(hex)`"
+            let srcName = c.source?.title ?? "Local"
+            let srcType = c.source.map { sourceTypeLabel($0.sourceType) } ?? "Local"
+            return "- **\(c.title)**\(hexTag) · \(srcName) (\(srcType))\(def)\(rw)"
         }
-        return (true, "# CALENDARS (\(cals.count))\nSource: dump-src\n\n\(lines.joined(separator: "\n"))", "\(cals.count) calendar(s)", "")
+        let creatableSources = store.sources.filter { $0.sourceType == .calDAV || $0.sourceType == .local || $0.sourceType == .exchange }
+            .map { "\($0.title) (\(sourceTypeLabel($0.sourceType)))" }
+        let srcFooter = creatableSources.isEmpty ? "" : "\n\n> Sources for `@@calendar-cal-create`: " + creatableSources.joined(separator: ", ")
+        return (true, "# CALENDARS (\(cals.count))\nSource: dump-src\n\n\(lines.joined(separator: "\n"))\(srcFooter)", "\(cals.count) calendar(s)", "")
+    }
+
+    static func calendarCreateCalendar(spec: String, body: String, dryRun: Bool, allowInteractive: Bool, batch: BatchPermissionContext? = nil) -> (ok: Bool, detail: String, error: String) {
+        let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        let kv = parseKeyValueBody(body)
+        let title = (parts.first ?? "").isEmpty ? (kv["title"] ?? kv["name"] ?? "") : parts[0]
+        guard !title.isEmpty else {
+            return (false, "", "calendar-cal-create requires `<Name> [| <color>] [| <source>]`")
+        }
+        let colorRaw = (parts.count >= 2 && !parts[1].isEmpty) ? parts[1] : (kv["color"] ?? "")
+        let sourceQuery = (parts.count >= 3 && !parts[2].isEmpty) ? parts[2] : (kv["source"] ?? "")
+
+        let store = sharedEventStore
+        guard requestEventsAccess(store) else { return (false, "", "Calendar access denied.") }
+
+        let targetSource: EKSource? = {
+            if !sourceQuery.isEmpty {
+                return store.sources.first { $0.title.lowercased().contains(sourceQuery.lowercased()) }
+            }
+            return store.defaultCalendarForNewEvents?.source
+                ?? store.sources.first(where: { $0.sourceType == .calDAV && $0.title.lowercased().contains("icloud") })
+                ?? store.sources.first(where: { $0.sourceType == .calDAV || $0.sourceType == .local })
+        }()
+        guard let src = targetSource else {
+            return (false, "", "no writable Calendar source found\(sourceQuery.isEmpty ? "" : " matching '\(sourceQuery)'")")
+        }
+        if store.calendars(for: .event).contains(where: { $0.title.lowercased() == title.lowercased() && $0.source == src }) {
+            return (false, "", "calendar '\(title)' already exists in '\(src.title)'")
+        }
+
+        if dryRun { return (true, "dry-run cal-create: \(title) (\(src.title))", "") }
+
+        let preview = "New Calendar: \(title)\nSource: \(src.title) (\(sourceTypeLabel(src.sourceType)))\nColor: \(colorRaw.isEmpty ? "(system default)" : colorRaw)"
+        let auth = authorizeAIAction(
+            category: .calendarWrite,
+            title: L10n.t("Create New Calendar?", "Créer un nouveau calendrier ?"),
+            subtitle: L10n.t("Adds a calendar to \(src.title).", "Ajoute un calendrier dans \(src.title)."),
+            body: preview, confirmLabel: L10n.t("Create Calendar", "Créer"), allowInteractive: allowInteractive, batch: batch
+        )
+        guard auth.allowed else { return (false, "", auth.reason) }
+
+        let newCal = EKCalendar(for: .event, eventStore: store)
+        newCal.title = title
+        newCal.source = src
+        if let cg = parseCalendarColor(colorRaw) { newCal.cgColor = cg }
+        do {
+            try store.saveCalendar(newCal, commit: true)
+            return (true, "\(title) (\(src.title))", "")
+        } catch {
+            return (false, "", "failed to create calendar '\(title)': \(error.localizedDescription)")
+        }
+    }
+
+    static func calendarEditCalendar(spec: String, body: String, dryRun: Bool, allowInteractive: Bool, batch: BatchPermissionContext? = nil) -> (ok: Bool, detail: String, error: String) {
+        let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let query = parts.first, !query.isEmpty else {
+            return (false, "", "calendar-cal-edit requires `<CalendarName> [| <new_name>]` (or body `title:`, `color:`)")
+        }
+        let kv = parseKeyValueBody(body)
+        let newName = (parts.count >= 2 && !parts[1].isEmpty) ? parts[1] : (kv["title"] ?? kv["name"] ?? "")
+        let colorRaw = (parts.count >= 3 && !parts[2].isEmpty) ? parts[2] : (kv["color"] ?? "")
+        guard !newName.isEmpty || !colorRaw.isEmpty else {
+            return (false, "", "calendar-cal-edit needs a new name or color")
+        }
+
+        let store = sharedEventStore
+        guard requestEventsAccess(store) else { return (false, "", "Calendar access denied.") }
+        guard let cal = store.calendars(for: .event).first(where: { $0.title.lowercased() == query.lowercased() })
+                ?? store.calendars(for: .event).first(where: { $0.title.lowercased().contains(query.lowercased()) }) else {
+            return (false, "", "calendar not found: '\(query)'")
+        }
+        guard cal.allowsContentModifications else {
+            return (false, "", "calendar '\(cal.title)' is read-only")
+        }
+        if dryRun { return (true, "dry-run cal-edit: \(cal.title)", "") }
+
+        let preview = "Calendar: \(cal.title)\n" + (!newName.isEmpty ? "New Title: \(newName)\n" : "") + (!colorRaw.isEmpty ? "New Color: \(colorRaw)\n" : "")
+        let auth = authorizeAIAction(
+            category: .calendarWrite,
+            title: L10n.t("Update Calendar '\(cal.title)'?", "Modifier le calendrier « \(cal.title) » ?"),
+            subtitle: L10n.t("Updates calendar metadata.", "Met à jour le calendrier."),
+            body: preview, confirmLabel: L10n.t("Save", "Enregistrer"), allowInteractive: allowInteractive, batch: batch
+        )
+        guard auth.allowed else { return (false, "", auth.reason) }
+
+        let oldTitle = cal.title
+        if !newName.isEmpty { cal.title = newName }
+        if let cg = parseCalendarColor(colorRaw) { cal.cgColor = cg }
+        do {
+            try store.saveCalendar(cal, commit: true)
+            return (true, "\(oldTitle) -> \(cal.title)", "")
+        } catch {
+            return (false, "", "failed to update calendar: \(error.localizedDescription)")
+        }
+    }
+
+    static func calendarDeleteCalendar(spec: String, dryRun: Bool, allowInteractive: Bool, batch: BatchPermissionContext? = nil) -> (ok: Bool, detail: String, error: String) {
+        let query = spec.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return (false, "", "calendar-cal-delete requires `<CalendarName>`")
+        }
+        let store = sharedEventStore
+        guard requestEventsAccess(store) else { return (false, "", "Calendar access denied.") }
+        guard let cal = store.calendars(for: .event).first(where: { $0.title.lowercased() == query.lowercased() }) else {
+            return (false, "", "exact calendar name not found: '\(query)'")
+        }
+        guard cal.allowsContentModifications else {
+            return (false, "", "calendar '\(cal.title)' is read-only")
+        }
+        if cal == store.defaultCalendarForNewEvents {
+            return (false, "", "refusing to delete the default calendar '\(cal.title)'")
+        }
+        if dryRun { return (true, "dry-run cal-delete: \(cal.title)", "") }
+
+        let preview = "Permanently delete calendar '\(cal.title)' (\(cal.source?.title ?? "Local")) and all its events."
+        let auth = authorizeAIAction(
+            category: .calendarDelete,
+            title: L10n.t("Delete Calendar '\(cal.title)'?", "Supprimer le calendrier « \(cal.title) » ?"),
+            subtitle: L10n.t("Removes the entire calendar and its events.", "Supprime tout le calendrier et ses événements."),
+            body: preview, confirmLabel: L10n.t("Delete Calendar", "Supprimer"), allowInteractive: allowInteractive, isWarning: true, batch: batch
+        )
+        guard auth.allowed else { return (false, "", auth.reason) }
+
+        let name = cal.title
+        do {
+            try store.removeCalendar(cal, commit: true)
+            return (true, "deleted calendar '\(name)'", "")
+        } catch {
+            return (false, "", "failed to delete calendar: \(error.localizedDescription)")
+        }
     }
 
     static func calendarRead(query: String) -> (ok: Bool, payload: String, summary: String, error: String) {
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else {
             return (false, "", "", "Calendar access denied - grant permission in System Settings > Privacy & Security > Calendars.")
         }
@@ -354,7 +622,7 @@ extension NativeLifeBridge {
     static func calendarFind(spec: String) -> (ok: Bool, payload: String, summary: String, error: String) {
         let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let q = parts.first, !q.isEmpty else { return (false, "", "", "calendar-find requires `<query> [| <range>]`") }
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "", "Calendar access denied.") }
         let (start, end, label): (Date, Date, String)
         if parts.count >= 2 && !parts[1].isEmpty {
@@ -387,7 +655,7 @@ extension NativeLifeBridge {
             winEndHour = win.endH; winEndMin = win.endM
         }
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "", "Calendar access denied.") }
         let (start, end, label) = resolveDateRange(rangeRaw, defaultDays: 1)
         let cal = Calendar.current
@@ -453,7 +721,7 @@ extension NativeLifeBridge {
         let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
         let rangeRaw = (parts.first ?? "").isEmpty ? "7d" : parts[0]
         let minBuffer = parts.count >= 2 ? (parseDurationMinutes(parts[1]) ?? Int(parts[1]) ?? 0) : 0
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "", "Calendar access denied.") }
         let (start, end, label) = resolveDateRange(rangeRaw, defaultDays: 7)
         let timed = eventsSorted(store, start: start, end: end).filter { !$0.isAllDay }
@@ -500,7 +768,7 @@ extension NativeLifeBridge {
         let end = start.addingTimeInterval(TimeInterval(max(5, durationMin) * 60))
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH:mm"
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         var conflictWarning = ""
         if !dryRun && !parsedBody.isAllDay {
             if requestEventsAccess(store) {
@@ -541,7 +809,10 @@ extension NativeLifeBridge {
         if !location.isEmpty { ev.location = location }
         if !parsedBody.notes.isEmpty { ev.notes = parsedBody.notes }
         if let alertMin = parsedBody.alertMin { ev.addAlarm(EKAlarm(relativeOffset: TimeInterval(-alertMin * 60))) }
-        if !parsedBody.repeatRule.isEmpty, let rule = buildRecurrenceRule(parsedBody.repeatRule) { ev.addRecurrenceRule(rule) }
+        if !parsedBody.repeatRule.isEmpty,
+           let rule = buildRecurrenceRule(parsedBody.repeatRule, daysRaw: parsedBody.daysRaw, untilRaw: parsedBody.untilRaw, countRaw: parsedBody.countRaw) {
+            ev.addRecurrenceRule(rule)
+        }
         ev.calendar = (!calendarName.isEmpty ? store.calendars(for: .event).first { $0.title.lowercased() == calendarName.lowercased() } : nil) ?? store.defaultCalendarForNewEvents
         do { try store.save(ev, span: .thisEvent, commit: true); return (true, "\(title) · \(df.string(from: start))", "") }
         catch { return (false, "", "failed to save event: \(error.localizedDescription)") }
@@ -566,8 +837,12 @@ extension NativeLifeBridge {
         let location = kv["location"] ?? ""
         let notes = kv["notes"] ?? ""
         let alertMin = kv["alert"].flatMap { Int($0.replacingOccurrences(of: "m", with: "").trimmingCharacters(in: .whitespaces)) }
+        let repeatRaw = kv["repeat"] ?? ""
+        let daysRaw = kv["days"] ?? ""
+        let untilRaw = kv["until"] ?? ""
+        let countRaw = kv["count"] ?? ""
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "Calendar access denied.") }
         let cal = Calendar.current
         let allEvents = eventsSorted(store, start: range.start, end: range.end).filter { !$0.isAllDay }
@@ -669,6 +944,10 @@ extension NativeLifeBridge {
         if !location.isEmpty { ev.location = location }
         if !notes.isEmpty { ev.notes = notes }
         if let a = alertMin { ev.addAlarm(EKAlarm(relativeOffset: TimeInterval(-a * 60))) }
+        if !repeatRaw.isEmpty,
+           let rule = buildRecurrenceRule(repeatRaw, daysRaw: daysRaw, untilRaw: untilRaw, countRaw: countRaw) {
+            ev.addRecurrenceRule(rule)
+        }
         ev.calendar = (!calendarName.isEmpty ? store.calendars(for: .event).first { $0.title.lowercased() == calendarName.lowercased() } : nil) ?? store.defaultCalendarForNewEvents
         do { try store.save(ev, span: .thisEvent, commit: true); return (true, "\(title) · \(df.string(from: chosenStart))", "") }
         catch { return (false, "", "failed to place event: \(error.localizedDescription)") }
@@ -683,7 +962,7 @@ extension NativeLifeBridge {
         guard !kv.isEmpty else {
             return (false, "", "calendar-edit body needs key: value lines (title, start, end, duration, calendar, location, notes)")
         }
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "Calendar access denied.") }
         let rangeSpec = parts.count >= 2 && !parts[1].isEmpty ? parts[1] : kv["scope"]
         let resolved = resolveEventsMatchingQuery(store: store, query: query, rangeSpec: rangeSpec, calendarFilter: "")
@@ -702,9 +981,24 @@ extension NativeLifeBridge {
         let newCalName = kv["calendar"] ?? ev.calendar?.title ?? ""
         let newLoc = kv["location"] ?? ev.location ?? ""
         let newNotes = kv["notes"] ?? ev.notes ?? ""
-        var after = "\n\nAFTER:\n\(newTitle) · \(df.string(from: newStart)) - \(df.string(from: newEnd))\nCal: \(newCalName) | Loc: \(newLoc)"
+        let newAllDay = kv["all_day"].map { parseBool($0, default: ev.isAllDay) } ?? ev.isAllDay
+        let spanRaw = (kv["span"] ?? "this").trimmingCharacters(in: .whitespaces).lowercased()
+        let span: EKSpan = ["future", "all_future", "series", "futur"].contains(spanRaw) ? .futureEvents : .thisEvent
+        let repeatRaw = kv["repeat"] ?? ""
+        let daysRaw = kv["days"] ?? ""
+        let untilRaw = kv["until"] ?? ""
+        let countRaw = kv["count"] ?? ""
+        let alertRaw = kv["alert"] ?? ""
 
-        if !dryRun && !ev.isAllDay {
+        var after = "\n\nAFTER:\n\(newTitle) · \(df.string(from: newStart)) - \(df.string(from: newEnd))\nCal: \(newCalName) | Loc: \(newLoc)"
+        if ev.hasRecurrenceRules || !repeatRaw.isEmpty {
+            after += "\nSpan: \(span == .futureEvents ? "future events" : "this event")"
+        }
+        if !repeatRaw.isEmpty {
+            after += "\nRepeat: \(repeatRaw)"
+        }
+
+        if !dryRun && !newAllDay {
             let conflicts = overlappingEvents(store, start: newStart, end: newEnd, excludingIdentifier: ev.eventIdentifier, excludingStart: ev.startDate)
             if !conflicts.isEmpty {
                 let cLines = conflicts.map { "  - \($0.title ?? "Untitled") (\(df.string(from: $0.startDate)) - \(String(df.string(from: $0.endDate).suffix(5))))" }.joined(separator: "\n")
@@ -721,19 +1015,49 @@ extension NativeLifeBridge {
         )
         guard auth.allowed else { return (false, "", auth.reason) }
 
-        ev.title = newTitle; ev.startDate = newStart; ev.endDate = newEnd; ev.location = newLoc; ev.notes = newNotes
+        ev.title = newTitle; ev.startDate = newStart; ev.endDate = newEnd; ev.isAllDay = newAllDay; ev.location = newLoc; ev.notes = newNotes
         if let calObj = store.calendars(for: .event).first(where: { $0.title.lowercased() == newCalName.lowercased() }) {
             ev.calendar = calObj
         }
-        do { try store.save(ev, span: .thisEvent, commit: true); return (true, "\(newTitle) · \(df.string(from: newStart))", "") }
+        if !repeatRaw.isEmpty {
+            if let existingRules = ev.recurrenceRules {
+                for r in existingRules { ev.removeRecurrenceRule(r) }
+            }
+            if let newRule = buildRecurrenceRule(repeatRaw, daysRaw: daysRaw, untilRaw: untilRaw, countRaw: countRaw) {
+                ev.addRecurrenceRule(newRule)
+            }
+        }
+        if !alertRaw.isEmpty {
+            if let existingAlarms = ev.alarms {
+                for a in existingAlarms { ev.removeAlarm(a) }
+            }
+            let lowAlert = alertRaw.trimmingCharacters(in: .whitespaces).lowercased()
+            if !["none", "off", "clear", "0"].contains(lowAlert),
+               let mins = Int(lowAlert.replacingOccurrences(of: "m", with: "").trimmingCharacters(in: .whitespaces)) {
+                ev.addAlarm(EKAlarm(relativeOffset: TimeInterval(-mins * 60)))
+            }
+        }
+        do { try store.save(ev, span: span, commit: true); return (true, "\(newTitle) · \(df.string(from: newStart))", "") }
         catch { return (false, "", "failed to update event: \(error.localizedDescription)") }
     }
 
-    static func calendarMove(spec: String, dryRun: Bool, allowInteractive: Bool, batch: BatchPermissionContext? = nil) -> (ok: Bool, detail: String, error: String) {
+    static func calendarMove(spec: String, tag: String = "", dryRun: Bool, allowInteractive: Bool, batch: BatchPermissionContext? = nil) -> (ok: Bool, detail: String, error: String) {
         let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count >= 2 else { return (false, "", "calendar-move requires `<query|id:hex> | <new_start> [| <new_duration_min>]`") }
+        guard parts.count >= 2 else { return (false, "", "calendar-move requires `<query|id:hex> | <new_start> [| <new_duration_min>] [| this|future]`") }
         var body = "start: \(parts[1])"
-        if parts.count >= 3 { body += "\nduration: \(parts[2])" }
+        if parts.count >= 3 && !parts[2].isEmpty {
+            let p2 = parts[2].lowercased()
+            if ["this", "future", "series", "futur"].contains(p2) {
+                body += "\nspan: \(p2)"
+            } else {
+                body += "\nduration: \(parts[2])"
+            }
+        }
+        if parts.count >= 4 && !parts[3].isEmpty {
+            body += "\nspan: \(parts[3])"
+        } else if tag.lowercased().contains("future") || tag.lowercased().contains("series") {
+            body += "\nspan: future"
+        }
         return calendarEdit(spec: parts[0], body: body, dryRun: dryRun, allowInteractive: allowInteractive, batch: batch)
     }
 
@@ -748,7 +1072,7 @@ extension NativeLifeBridge {
         let rangeSpec = parts.count >= 2 && !parts[1].isEmpty ? parts[1] : nil
         let calFilter = parts.count >= 3 ? parts[2] : ""
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "Calendar access denied.") }
         let resolved = resolveEventsMatchingQuery(store: store, query: query, rangeSpec: rangeSpec, calendarFilter: calFilter)
         guard resolved.ok else { return (false, "", resolved.error) }
@@ -819,7 +1143,7 @@ extension NativeLifeBridge {
         let includeAllDay = kv["include_all_day"].map { parseBool($0, default: true) } ?? true
         let span: EKSpan = ((kv["span"] ?? "this").lowercased().hasPrefix("future")) ? .futureEvents : .thisEvent
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "", false, "Calendar access denied.") }
         let all = eventsSorted(store, start: range.start, end: range.end, calendarName: calFilter)
 
@@ -904,7 +1228,7 @@ extension NativeLifeBridge {
         )
         guard auth.allowed else { return (false, "", auth.reason) }
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "Calendar access denied.") }
         var restored = 0
         for e in undoBatch.entries {
@@ -929,7 +1253,7 @@ extension NativeLifeBridge {
             return (false, "", "", false, "calendar-batch needs lines starting with `add:`, `move:`, or `delete:`")
         }
 
-        let store = EKEventStore()
+        let store = sharedEventStore
         guard requestEventsAccess(store) else { return (false, "", "", false, "Calendar access denied.") }
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HH:mm"
 
