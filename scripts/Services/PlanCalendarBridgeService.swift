@@ -2,9 +2,9 @@ import Foundation
 import AppKit
 import EventKit
 
-// ── Plan/Goal v3 ↔ Calendar, Reminders & Timers Bridge ──
+// ── Plan/Goal v3 ↔ Calendar & Reminders Bridge ──
 // Schedules timed leaf tasks into real free Calendar slots, exports tasks to
-// Apple Reminders, syncs completed Reminders/Calendar blocks back, and launches Timers.
+// Apple Reminders, and syncs completed Reminders/Calendar blocks back.
 
 extension NativeLifeBridge {
     private static func resolve_plan_task_indices(
@@ -640,50 +640,4 @@ extension NativeLifeBridge {
         return (true, "synced \(refs_to_check.count) task(s)", payload, "")
     }
 
-    // ── @@plan-timer / @@goal-timer ──
-    static func planTimer(projectPath: String, spec: String, dryRun: Bool) -> (ok: Bool, summary: String, error: String) {
-        let parts = spec.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-        let title_query: String
-        let ref_query: String
-        let dur_override: String
-        if parts.count >= 3 {
-            title_query = parts[0]
-            ref_query = parts[1]
-            dur_override = parts[2]
-        } else if parts.count == 2 {
-            title_query = parts[0]
-            ref_query = parts[1]
-            dur_override = ""
-        } else {
-            title_query = ""
-            ref_query = parts.first?.isEmpty == false ? parts[0] : "next"
-            dur_override = ""
-        }
-
-        let matches = PlanStore.shared.matchingPlans(projectPath: projectPath, query: title_query)
-        guard let plan = matches.first else {
-            return (false, "", title_query.isEmpty ? "no active goal/plan found" : "no goal/plan matched '\(title_query)'")
-        }
-
-        let indices = resolve_plan_task_indices(plan: plan, raw_selector: ref_query.isEmpty ? "next" : ref_query, default_timed_only: false, prefer_leaves: false)
-        guard let ti = indices.first else {
-            return (false, "", "no unchecked step matched '\(ref_query)' in '\(plan.title)'")
-        }
-        let task = plan.tasks[ti]
-        let durToken: String
-        if !dur_override.isEmpty {
-            durToken = dur_override
-        } else {
-            let eff = plan.effectiveRemainingMinutes(at: ti)
-            let mins = task.estimatedMinutes > 0 ? task.estimatedMinutes : (eff > 0 ? eff : 25)
-            durToken = "\(mins)m"
-        }
-
-        if dryRun {
-            return (true, "dry-run timer: \(durToken) | \(task.id): \(task.title)", "")
-        }
-
-        let res = TimerManager.shared.start(spec: "\(durToken) | \(task.id): \(task.title)")
-        return (res.ok, res.detail, res.error)
-    }
 }

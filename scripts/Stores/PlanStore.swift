@@ -1206,7 +1206,7 @@ final class PlanStore {
                 lines.append("- `\(t.id)` [ ] \(t.title)\(dur)\(grp)\(note)")
             }
             lines.append("")
-            lines.append("> Check off with `## @@goal-check: \(plan.title) | \(nextLeaves[0].id)` or start timer with `## @@goal-timer: \(plan.title) | \(nextLeaves[0].id)`.")
+            lines.append("> Check off with `## @@goal-check: \(plan.title) | \(nextLeaves[0].id)` or schedule with `## @@goal-schedule: \(plan.title) | \(nextLeaves[0].id)`.")
         }
         return (true, plan.title, lines.joined(separator: "\n"), "")
     }
@@ -2119,7 +2119,7 @@ final class PlanStore {
             }
             lines.append("")
         }
-        lines.append("> Goal v3 actions (also `@@plan-*`; target `1`, `1.1`, `1.1.1`, `1.*`, `leaves`, `next`, `group:<Name>`, `all`): `## @@goal-check: \(plan.title) | 1.1, 1.2 [#cascade]`, `## @@goal-uncheck`, `## @@goal-toggle`, `## @@goal-add: \(plan.title) | <parent_id|group:Name> | <Task ~dur>`, `## @@goal-tasks: \(plan.title)` (`done:`, `todo:`, `toggle:`, `done-tree:`, `sub:`, `after:`, `before:`, `indent:`, `outdent:`, `move:`, `time:`, `note:`, `rename:`, `remove:`), `## @@goal-next`, `## @@goal-timer: \(plan.title) | <ref>`, `## @@goal-schedule`, `## @@goal-unschedule`, `## @@goal-remind`, `## @@goal-sync`, `## @@goal-time-report`.")
+        lines.append("> Goal v3 actions (also `@@plan-*`; target `1`, `1.1`, `1.1.1`, `1.*`, `leaves`, `next`, `group:<Name>`, `all`): `## @@goal-check: \(plan.title) | 1.1, 1.2 [#cascade]`, `## @@goal-uncheck`, `## @@goal-toggle`, `## @@goal-add: \(plan.title) | <parent_id|group:Name> | <Task ~dur>`, `## @@goal-tasks: \(plan.title)` (`done:`, `todo:`, `toggle:`, `done-tree:`, `sub:`, `after:`, `before:`, `indent:`, `outdent:`, `move:`, `time:`, `note:`, `rename:`, `remove:`), `## @@goal-next`, `## @@goal-schedule`, `## @@goal-unschedule`, `## @@goal-remind`, `## @@goal-sync`, `## @@goal-time-report`.")
         lines.append("> Structural actions: `## @@goal: \(plan.title)` (create/update or `#append`), `## @@goal-replace: \(plan.title)`, `## @@goal-insert: \(plan.title) after <anchor>`, `## @@goal-move: \(plan.relPath) -> <new.md>`, `## @@goal-delete: \(plan.relPath)`, `## @@goal-tree`, `## @@goal-read`, `## @@goal-search: <query>`.")
         lines.append("> Visual blocks supported inside goals: ```` ```chart ```` JSON (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`), ```` ```mermaid ```` (`flowchart` with `subgraph`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`), `> [!NOTE]`/`[!TIP]`/`[!WARNING]`/`[!IDEA]` callouts, Markdown tables, and tab-indented `- [ ]` checkboxes.")
         return lines.joined(separator: "\n")
@@ -2137,7 +2137,7 @@ final class PlanStore {
             chunks.append(p.content.trimmingCharacters(in: .newlines))
             chunks.append("")
         }
-        chunks.append("> Manage goals with `## @@goal-tree`, `## @@goal-read`, `## @@goal-next`, `## @@goal-search`, `## @@goal: <Title>`, `## @@goal-check`, `## @@goal-toggle`, `## @@goal-add`, `## @@goal-tasks`, `## @@goal-timer`, `## @@goal-schedule`, `## @@goal-unschedule`, `## @@goal-remind`, `## @@goal-sync`, `## @@goal-time-report`.")
+        chunks.append("> Manage goals with `## @@goal-tree`, `## @@goal-read`, `## @@goal-next`, `## @@goal-search`, `## @@goal: <Title>`, `## @@goal-check`, `## @@goal-toggle`, `## @@goal-add`, `## @@goal-tasks`, `## @@goal-schedule`, `## @@goal-unschedule`, `## @@goal-remind`, `## @@goal-sync`, `## @@goal-time-report`.")
         chunks.append("> Goals natively render ```` ```chart ```` (`bar`, `hbar`, `line`, `area`, `donut`, `pie`, `progress`, `kpi`, `radar`) and ```` ```mermaid ```` (`flowchart`, `sequenceDiagram`, `pie`, `xychart-beta`, `gantt`, `quadrantChart`, `mindmap`).")
         return chunks.joined(separator: "\n")
     }

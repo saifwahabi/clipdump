@@ -60,13 +60,15 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                 if let sc = self.searchController {
                     sc.indexer = idx
                     sc.stagedPaths.removeAll()
-                } else {
-                    self.searchController = RealtimeSearchController(indexer: idx)
                 }
             } else {
-                let idx = ProjectIndexer(root: ws.url)
+                let idx = ProjectIndexer(root: ws.url, deferIndex: true)
                 self.indexer = idx
-                self.searchController = RealtimeSearchController(indexer: idx)
+                idx.reindexAsync { [weak self] in
+                    if let sc = self?.searchController, sc.window.isVisible {
+                        sc.updateFilter(query: sc.searchField.stringValue)
+                    }
+                }
             }
         } else {
             self.root = nil
@@ -219,9 +221,6 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             self?.rebuildMenu()
         }
 
-        _ = CLIShellInstaller.installSilentIfNeeded()
-        TimerManager.shared.restoreOnLaunch()
-        rebuildMenu()
         setupGlobalShortcut()
 
         let t = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
@@ -232,6 +231,13 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
         if openWindowOnLaunch {
             openDashboard()
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            self?.rebuildMenu()
+        }
+        DispatchQueue.global(qos: .utility).async {
+            _ = CLIShellInstaller.installSilentIfNeeded()
         }
     }
 
@@ -673,6 +679,9 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             openDashboard()
             promptAddProject()
             return
+        }
+        if searchController == nil {
+            searchController = RealtimeSearchController(indexer: indexer)
         }
         setRouterState(.normal)
         searchController?.show(onSelected: { [weak self] selectedPaths in

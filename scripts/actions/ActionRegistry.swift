@@ -58,13 +58,7 @@ static let all: [ClipDumpAction.Type] = [
         MapsRouteAction.self,
         WebSearchAction.self,
         ShortcutAction.self,
-        // timers
-        TimerStartAction.self,
-        TimerListAction.self,
-        TimerPauseAction.self,
-        TimerResumeAction.self,
-        TimerEditAction.self,
-        TimerStopAction.self,
+
         // contacts
         ContactsFindAction.self,
         ContactsAddAction.self,
@@ -109,6 +103,9 @@ static let all: [ClipDumpAction.Type] = [
         GrepAction.self,
         ReadAction.self,
         DocsAction.self,
+        DocOpsAction.self,
+        DocAddAction.self,
+        DocTocAction.self,
         FullAction.self,
         ReplaceAction.self,
         InsertAction.self,
@@ -135,7 +132,6 @@ static let all: [ClipDumpAction.Type] = [
         PlanUnscheduleAction.self,
         PlanRemindAction.self,
         PlanSyncAction.self,
-        PlanTimerAction.self,
         PlanTimeReportAction.self,
         PlanReplaceAction.self,
         PlanInsertAction.self,

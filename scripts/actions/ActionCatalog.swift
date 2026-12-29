@@ -17,7 +17,6 @@ enum ActionCatalog {
         ActionGroupMeta(id: "shell",     titleEN: "Shell & Git",      titleFR: "Shell & Git",       symbol: "terminal.fill"),
         ActionGroupMeta(id: "calendar",  titleEN: "Calendar",         titleFR: "Calendrier",        symbol: "calendar"),
         ActionGroupMeta(id: "reminders", titleEN: "Reminders",        titleFR: "Rappels",           symbol: "list.bullet.circle.fill"),
-        ActionGroupMeta(id: "timers",    titleEN: "Timers",           titleFR: "Minuteurs",         symbol: "timer"),
         ActionGroupMeta(id: "mail",      titleEN: "Mail",             titleFR: "Mail",              symbol: "envelope.fill"),
         ActionGroupMeta(id: "messages",  titleEN: "Messages",         titleFR: "Messages",          symbol: "message.fill"),
         ActionGroupMeta(id: "contacts",  titleEN: "Contacts",         titleFR: "Contacts",          symbol: "person.crop.circle.fill"),
@@ -52,13 +51,6 @@ enum ActionCatalog {
         "web-search": "Run a web search on Google, YouTube, Maps, GitHub, or Perplexity in your browser.",
         "shortcut": "Trigger an Apple Shortcuts workflow by exact name.",
 
-        // timers
-        "timer-start": "Start a persistent countdown timer (e.g. 25m, 1h30m, 90s) with native macOS notification and sound.",
-        "timer-list": "List active and paused countdown timers with their remaining time.",
-        "timer-pause": "Pause a running timer by label/ID, or pause all running timers.",
-        "timer-resume": "Resume a paused timer by label/ID, or resume all paused timers.",
-        "timer-edit": "Adjust a timer's remaining duration (+5m, -2m, or absolute) and optionally rename its label.",
-        "timer-stop": "Stop and remove a timer by label/ID, or clear all timers.",
 
         // contacts
         "contacts-find": "Search macOS Contacts by name (or 'all') to discover phone numbers, emails, and companies.",
@@ -112,8 +104,11 @@ enum ActionCatalog {
         // files
         "filetree": "Output a pruned project directory tree (keeps .obsidian visible; skips build/node_modules/cache folders).",
         "grep": "Case-insensitive regex search across the workspace (optionally scoped to a subfolder or glob) with context lines.",
-        "read": "Read a file, symbol (::Symbol), outline (::outline), line range (:L1-L40), directory, #tag, PDF pages, or image OCR (::ocr).",
-        "docs": "Write or update Markdown notes under the configured docs/ folder (e.g. docs/dump/YYYY-MM-DD_topic.md).",
+        "read": "Read a file, symbol/Markdown section (::Symbol, ::S2.1, ::S2.p1), outline (::outline for code & Markdown), line range (:L1-L40), directory, #tag, PDF pages, or image OCR (::ocr).",
+        "docs": "Write, append (#append), or section-insert (#section=<Heading>) Markdown notes under the configured docs/ folder.",
+        "doc-ops": "Token-minimal structural edits on any Markdown file: add-title:, sub-title:, rename-title:, level:, move-section:, remove-section:, set-section:, para:, edit-para:, remove-para:, point:, sub-point:, edit-point:, remove-point:, table-add:, table-set:, table-del:, meta:, tags-add:, toc:.",
+        "doc-add": "One-line append of a bullet point or paragraph (#para) into a specific Markdown heading, Section ID (S2), #top, or #end.",
+        "doc-toc": "Insert or refresh a clickable Markdown Table of Contents from the file's headings.",
         "full": "Create or overwrite a workspace file safely (automatically strips outer code fences on non-Markdown files and creates undo backups).",
         "replace": "Patch an existing file using one or more exact 'change this :' / 'to this :' fenced blocks with fuzzy fallback diagnostics.",
         "insert": "Insert content before or after a unique anchor line inside an existing workspace file.",
@@ -142,7 +137,6 @@ enum ActionCatalog {
         "goal-unschedule": "Remove future Calendar blocks tagged for a goal with calendar-undo.json backup.",
         "goal-remind": "Export unchecked leaf steps into Apple Reminders inheriting scheduled Calendar due dates.",
         "goal-sync": "Sync completed Apple Reminders (and optional #cal past blocks) back into [x] checkboxes.",
-        "goal-timer": "Start a native Clip Dump countdown timer directly from a step's ~duration estimate (alias: @@goal-focus).",
         "goal-time-report": "Show remaining vs total estimated time and unestimated steps grouped by section (alias: @@goal-time).",
         "goal-replace": "Patch prose or visual blocks inside a goal using 'change this :' / 'to this :' blocks.",
         "goal-insert": "Insert Markdown content before or after a unique anchor inside a goal.",
