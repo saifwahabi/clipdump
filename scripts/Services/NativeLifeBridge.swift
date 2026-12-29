@@ -214,10 +214,11 @@ enum NativeLifeBridge {
         var map: [String: String] = [:]
         var lastKey: String? = nil
         let allowedKeys: Set<String> = [
-            "title", "start", "end", "duration", "calendar", "location", "notes",
+            "title", "name", "start", "end", "duration", "calendar", "location", "notes",
             "due", "list", "priority", "done",
             "exclude", "only", "include_all_day", "span",
-            "buffer", "alert", "all_day", "repeat", "prefer", "scope"
+            "buffer", "alert", "all_day", "repeat", "days", "until", "count",
+            "color", "source", "chunk", "default_duration", "prefer", "scope"
         ]
         for rawLine in body.components(separatedBy: "\n") {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
@@ -238,6 +239,14 @@ enum NativeLifeBridge {
     }
 
     static func requestEventsAccess(_ store: EKEventStore) -> Bool {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if #available(macOS 14.0, *) {
+            if status == .fullAccess || status == .authorized { return true }
+            if status == .denied || status == .restricted { return false }
+        } else {
+            if status == .authorized { return true }
+            if status == .denied || status == .restricted { return false }
+        }
         let sem = DispatchSemaphore(value: 0)
         var granted = false
         if #available(macOS 14.0, *) { store.requestFullAccessToEvents { ok, _ in granted = ok; sem.signal() } }
@@ -247,6 +256,14 @@ enum NativeLifeBridge {
     }
 
     static func requestRemindersAccess(_ store: EKEventStore) -> Bool {
+        let status = EKEventStore.authorizationStatus(for: .reminder)
+        if #available(macOS 14.0, *) {
+            if status == .fullAccess || status == .authorized { return true }
+            if status == .denied || status == .restricted { return false }
+        } else {
+            if status == .authorized { return true }
+            if status == .denied || status == .restricted { return false }
+        }
         let sem = DispatchSemaphore(value: 0)
         var granted = false
         if #available(macOS 14.0, *) { store.requestFullAccessToReminders { ok, _ in granted = ok; sem.signal() } }
@@ -256,6 +273,9 @@ enum NativeLifeBridge {
     }
 
     static func requestContactsAccess(_ store: CNContactStore) -> Bool {
+        let status = CNContactStore.authorizationStatus(for: .contacts)
+        if status == .authorized { return true }
+        if status == .denied || status == .restricted { return false }
         let sem = DispatchSemaphore(value: 0)
         var granted = false
         store.requestAccess(for: .contacts) { ok, _ in granted = ok; sem.signal() }
