@@ -47,16 +47,16 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     var contentHostTopConstraint: NSLayoutConstraint!
     var sidebarToggleBtn: SidebarToggleButton!
     var isSidebarCollapsed: Bool = false
-    var aboutPageController: AboutPageController!
+    var aboutPageController: AboutPageController?
 
     var contentHost: NSView!
     var appTitleLabel: NSTextField!
 
-    var projectsScroll: NSScrollView!
+    var projectsScroll: NSScrollView?
     var projectsStack: NSStackView!
     var lastProjectsTwoColState: Bool = true
 
-    var activityRootView: NSView!
+    var activityRootView: NSView?
     var activityTitleLabel: NSTextField!
     var activitySubLabel: NSTextField!
     var activityClearBtn: ActionButton!
@@ -76,7 +76,6 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     private var pendingTabRefreshWork: DispatchWorkItem?
     private var prewarmWork: DispatchWorkItem?
     private var activitySearchWork: DispatchWorkItem?
-    private let prewarmPriority: [NavTab] = [.dashboard, .actions, .activity, .skills, .permissions, .projects, .settings, .about]
 
     static let clockTimeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -84,18 +83,18 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         return f
     }()
 
-    var dashboardPageController: DashboardPageController!
-    var gitPageController: GitGraphPageController!
-    var skillsPageController: SkillsPageController!
-    var actionsPageController: ActionsPageController!
+    var dashboardPageController: DashboardPageController?
+    var gitPageController: GitGraphPageController?
+    var skillsPageController: SkillsPageController?
+    var actionsPageController: ActionsPageController?
 
-    var sourcesScroll: NSScrollView!
+    var sourcesScroll: NSScrollView?
     var sourcesStack: NSStackView!
 
-    var permissionsScroll: NSScrollView!
+    var permissionsScroll: NSScrollView?
     var permissionsStack: NSStackView!
 
-    var settingsScroll: NSScrollView!
+    var settingsScroll: NSScrollView?
     var settingsStack: NSStackView!
     var settingsTargetWorkspaceId: String?
     var docsFolderFieldRef: NSTextField?
@@ -128,7 +127,7 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         NotificationCenter.default.addObserver(self, selector: #selector(onSettingsChanged), name: .routerSettingsDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(onSkillsChanged), name: .routerSkillsDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(onDashboardDataChanged), name: .routerPlansDidChange, object: nil)
-        refreshAll()
+        reloadLocalizedChrome()
     }
 
     deinit {
@@ -316,16 +315,8 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         contentHost.wantsLayer = true
         applyContentHostBackground()
 
+        // Build only the initial active tab on launch; all other tabs initialize lazily on first visit
         setupDashboardView()
-        setupProjectsView()
-        setupActivityView()
-        setupGitView()
-        setupSkillsView()
-        setupActionsView()
-        setupSourcesView()
-        setupPermissionsView()
-        setupSettingsView()
-        setupAboutView()
 
         sidebarDivider = vDivider
 
@@ -403,8 +394,9 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     func setupAboutView() {
-        aboutPageController = AboutPageController(menuController: controller)
-        embedInContentHost(aboutPageController.view)
+        let vc = AboutPageController(menuController: controller)
+        aboutPageController = vc
+        embedInContentHost(vc.view)
     }
 
     func embedInContentHost(_ view: NSView) {
@@ -428,25 +420,27 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
     }
 
     func setupDashboardView() {
-        dashboardPageController = DashboardPageController(menuController: controller)
-        dashboardPageController.onOpenActivity = { [weak self] in
+        let vc = DashboardPageController(menuController: controller)
+        vc.onOpenActivity = { [weak self] in
             self?.switchTab(.activity)
         }
-        dashboardPageController.onOpenProjects = { [weak self] in
+        vc.onOpenProjects = { [weak self] in
             self?.switchTab(.projects)
         }
-        embedInContentHost(dashboardPageController.view)
+        dashboardPageController = vc
+        embedInContentHost(vc.view)
     }
 
     func setupProjectsView() {
         let pane = makeScrollableStackPane()
         projectsScroll = pane.scroll
         projectsStack = pane.stack
-        embedInContentHost(projectsScroll)
+        embedInContentHost(pane.scroll)
     }
 
     func setupActivityView() {
-        activityRootView = NSView()
+        let rootView = NSView()
+        activityRootView = rootView
 
         let headerRow = NSStackView()
         headerRow.translatesAutoresizingMaskIntoConstraints = false
@@ -528,62 +522,80 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         activityStack.edgeInsets = NSEdgeInsets(top: 6, left: 28, bottom: 28, right: 28)
         activityStack.spacing = 10
 
-        activityRootView.addSubview(headerRow)
-        activityRootView.addSubview(filterBar)
-        activityRootView.addSubview(activityScroll)
+        rootView.addSubview(headerRow)
+        rootView.addSubview(filterBar)
+        rootView.addSubview(activityScroll)
 
         NSLayoutConstraint.activate([
-            headerRow.topAnchor.constraint(equalTo: activityRootView.topAnchor, constant: 18),
-            headerRow.leadingAnchor.constraint(equalTo: activityRootView.leadingAnchor, constant: 28),
-            headerRow.trailingAnchor.constraint(equalTo: activityRootView.trailingAnchor, constant: -28),
+            headerRow.topAnchor.constraint(equalTo: rootView.topAnchor, constant: 18),
+            headerRow.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 28),
+            headerRow.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -28),
 
             filterBar.topAnchor.constraint(equalTo: headerRow.bottomAnchor, constant: 14),
-            filterBar.leadingAnchor.constraint(equalTo: activityRootView.leadingAnchor, constant: 28),
-            filterBar.trailingAnchor.constraint(equalTo: activityRootView.trailingAnchor, constant: -28),
+            filterBar.leadingAnchor.constraint(equalTo: rootView.leadingAnchor, constant: 28),
+            filterBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor, constant: -28),
 
             activityScroll.topAnchor.constraint(equalTo: filterBar.bottomAnchor, constant: 12),
-            activityScroll.leadingAnchor.constraint(equalTo: activityRootView.leadingAnchor),
-            activityScroll.trailingAnchor.constraint(equalTo: activityRootView.trailingAnchor),
-            activityScroll.bottomAnchor.constraint(equalTo: activityRootView.bottomAnchor)
+            activityScroll.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            activityScroll.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            activityScroll.bottomAnchor.constraint(equalTo: rootView.bottomAnchor)
         ])
 
-        embedInContentHost(activityRootView)
+        embedInContentHost(rootView)
     }
 
     func setupGitView() {
-        gitPageController = GitGraphPageController(menuController: controller)
-        embedInContentHost(gitPageController.view)
+        let vc = GitGraphPageController(menuController: controller)
+        gitPageController = vc
+        embedInContentHost(vc.view)
     }
 
     func setupSkillsView() {
-        skillsPageController = SkillsPageController(menuController: controller)
-        embedInContentHost(skillsPageController.view)
+        let vc = SkillsPageController(menuController: controller)
+        skillsPageController = vc
+        embedInContentHost(vc.view)
     }
 
     func setupActionsView() {
-        actionsPageController = ActionsPageController(menuController: controller)
-        embedInContentHost(actionsPageController.view)
+        let vc = ActionsPageController(menuController: controller)
+        actionsPageController = vc
+        embedInContentHost(vc.view)
     }
 
     func setupSourcesView() {
         let pane = makeScrollableStackPane()
         sourcesScroll = pane.scroll
         sourcesStack = pane.stack
-        embedInContentHost(sourcesScroll)
+        embedInContentHost(pane.scroll)
     }
 
     func setupPermissionsView() {
         let pane = makeScrollableStackPane()
         permissionsScroll = pane.scroll
         permissionsStack = pane.stack
-        embedInContentHost(permissionsScroll)
+        embedInContentHost(pane.scroll)
     }
 
     func setupSettingsView() {
         let pane = makeScrollableStackPane()
         settingsScroll = pane.scroll
         settingsStack = pane.stack
-        embedInContentHost(settingsScroll)
+        embedInContentHost(pane.scroll)
+    }
+
+    private func ensureTabSetup(_ tab: NavTab) {
+        switch tab {
+        case .dashboard:   if dashboardPageController == nil { setupDashboardView() }
+        case .projects:    if projectsScroll == nil { setupProjectsView() }
+        case .activity:    if activityRootView == nil { setupActivityView() }
+        case .git:         if gitPageController == nil { setupGitView() }
+        case .skills:      if skillsPageController == nil { setupSkillsView() }
+        case .actions:     if actionsPageController == nil { setupActionsView() }
+        case .sources, .permissions:
+            if permissionsScroll == nil { setupPermissionsView() }
+        case .settings:    if settingsScroll == nil { setupSettingsView() }
+        case .about:       if aboutPageController == nil { setupAboutView() }
+        }
     }
 
     func switchTab(_ rawTab: NavTab) {
@@ -595,20 +607,21 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         } else {
             tab = rawTab
         }
+        ensureTabSetup(tab)
         activeTab = tab
         for (t, btn) in navButtons {
             btn.isSelected = (t == tab)
         }
-        dashboardPageController.view.isHidden = (tab != .dashboard)
-        projectsScroll.isHidden = (tab != .projects)
-        activityRootView.isHidden = (tab != .activity)
-        gitPageController.view.isHidden = (tab != .git)
-        skillsPageController.view.isHidden = (tab != .skills)
-        actionsPageController.view.isHidden = (tab != .actions)
-        sourcesScroll.isHidden = true
-        permissionsScroll.isHidden = (tab != .permissions)
-        settingsScroll.isHidden = (tab != .settings)
-        aboutPageController.view.isHidden = (tab != .about)
+        dashboardPageController?.view.isHidden = (tab != .dashboard)
+        projectsScroll?.isHidden = (tab != .projects)
+        activityRootView?.isHidden = (tab != .activity)
+        gitPageController?.view.isHidden = (tab != .git)
+        skillsPageController?.view.isHidden = (tab != .skills)
+        actionsPageController?.view.isHidden = (tab != .actions)
+        sourcesScroll?.isHidden = true
+        permissionsScroll?.isHidden = (tab != .permissions)
+        settingsScroll?.isHidden = (tab != .settings)
+        aboutPageController?.view.isHidden = (tab != .about)
 
         pendingTabRefreshWork?.cancel()
         prewarmWork?.cancel()
@@ -671,26 +684,8 @@ final class MainAppWindowController: NSObject, NSWindowDelegate, NSSearchFieldDe
         }
     }
 
-    private func schedulePrewarm(delay: TimeInterval = 0.06) {
-        prewarmWork?.cancel()
-        guard !dirtyTabs.isEmpty else { return }
-        let work = DispatchWorkItem { [weak self] in
-            self?.prewarmNextDirtyTab()
-        }
-        prewarmWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    private func prewarmNextDirtyTab() {
-        guard let next = prewarmPriority.first(where: { dirtyTabs.contains($0) }) else { return }
-        refreshTab(next)
-        if !dirtyTabs.isEmpty {
-            let gap = (window?.isVisible == true) ? 0.10 : 0.03
-            schedulePrewarm(delay: gap)
-        }
-    }
-
     private func refreshTab(_ tab: NavTab) {
+        ensureTabSetup(tab)
         dirtyTabs.remove(tab)
         switch tab {
         case .dashboard:   dashboardPageController?.reload()
