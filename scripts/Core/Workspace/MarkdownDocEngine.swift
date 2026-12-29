@@ -67,12 +67,12 @@ enum MarkdownDocEngine {
         guard !trimmed.isEmpty else { return nil }
         if let direct = resolveProjectFile(root: root, rawPath: trimmed) {
             if FileManager.default.fileExists(atPath: direct.resolved.path) || createIfMissing {
-                return direct
+                return (direct.resolved, direct.rel)
             }
             if !trimmed.lowercased().hasSuffix(".md"),
                let withMd = resolveProjectFile(root: root, rawPath: trimmed + ".md"),
                FileManager.default.fileExists(atPath: withMd.resolved.path) {
-                return withMd
+                return (withMd.resolved, withMd.rel)
             }
         }
         let docsFolder = sanitizeDocsFolder(WorkspaceStore.shared.effectiveSettings(for: root).docsFolderName)
@@ -80,10 +80,13 @@ enum MarkdownDocEngine {
         let finalRel = candidateRel.lowercased().hasSuffix(".md") ? candidateRel : "\(candidateRel).md"
         if let underDocs = resolveProjectFile(root: root, rawPath: finalRel) {
             if FileManager.default.fileExists(atPath: underDocs.resolved.path) || createIfMissing {
-                return underDocs
+                return (underDocs.resolved, underDocs.rel)
             }
         }
-        return resolveProjectFile(root: root, rawPath: trimmed)
+        if let fallback = resolveProjectFile(root: root, rawPath: trimmed) {
+            return (fallback.resolved, fallback.rel)
+        }
+        return nil
     }
 
     // MARK: - Parser
